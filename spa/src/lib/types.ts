@@ -478,7 +478,6 @@ export interface ForkRequest {
   execute_on?: string
   branch?: string
   note?: string
-  documents?: string[]
   memories?: string[]
   model?: string
   budget_tokens?: number
@@ -1855,43 +1854,6 @@ export interface FailedAllowed {
   finished_ms: number | null
 }
 
-/** A document as the node keeps it. `body` is empty in listings. */
-export interface Document {
-  id: string
-  channel: string
-  slug: string
-  kind: string
-  title: string
-  body: string
-  hash: string
-  format: 'markdown' | 'html'
-  entry_path?: string | null
-  source_name?: string | null
-  bundle_files?: { path: string; media_type: string; size_bytes: number }[]
-  site: string
-  hlc_ms: number
-  deleted: number
-  /** 1 when archived: kept and readable, but out of listings and search. */
-  archived?: number
-  /** 1 when pinned: included in full in every session's orientation. */
-  pinned?: number
-  created_ms: number
-  updated_ms: number
-}
-
-/** A kind a document is filed under, as the node lists them
- *  (`GET /api/docs/kinds`): the operator's `[[docs.kind]]` entries, then the
- *  reserved kinds, then `other`. */
-export interface DocKindInfo {
-  kind: string
-  label: string
-  description: string
-  /** Written unattended by the shipped policy (`slug_working_note`). */
-  working_note: boolean
-  /** Built into the node; no configuration changes it. */
-  reserved: boolean
-}
-
 /** A memory as the node keeps it. */
 export interface Memory {
   id: string
@@ -1911,21 +1873,6 @@ export interface Memory {
   deleted: number
   created_ms: number
   updated_ms: number
-}
-
-/** A search hit across memories and documents. */
-export interface RecallHit {
-  kind: string
-  id: string
-  format?: 'markdown' | 'html' | null
-  slug: string | null
-  title: string | null
-  text: string
-  scope: string | null
-  confidence: number | null
-  rank: number
-  /** Memories only: a correction waiting for the operator would replace this. */
-  correction_pending?: string
 }
 
 /** A promotion batch as the node keeps it; `items_json` holds the memories. */

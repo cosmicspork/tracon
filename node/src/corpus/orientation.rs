@@ -5,22 +5,19 @@
 //!
 //! **Whose words they are.** Everything this module generates is tracon's own
 //! account of the installation: the node, the session's work and phase, the
-//! tool names, what the node enforces. It is followed by sections that are
-//! not tracon's — "Operator notes", the standing text the operator set for
-//! this channel; and "Pinned documents", the documents the operator has
-//! chosen to have every session start with, in full. A session that cannot
-//! tell one from the other cannot weigh either: it reads a human's preference as a property of the system, or a system fact as
-//! advice it may trade away. So each of those carries a heading and a
-//! sentence saying where it came from, and nothing personal is ever compiled
-//! into this file.
+//! tool names, what the node enforces. It is followed by a section that is
+//! not tracon's: "Operator notes", the standing text the operator set for
+//! this channel. A session that cannot tell one from the other cannot weigh
+//! either: it reads a human's preference as a property of the system, or a
+//! system fact as advice it may trade away. So the notes carry a heading and
+//! a sentence saying where they came from, and nothing personal is ever
+//! compiled into this file.
 //!
 //! **What the cap may take.** *Reserved* is what this session is for and what
 //! bounds it: the node, the work item and its phase, the plan or the diff
-//! under review, the agreements, the operator's directives, notes,
-//! customization, and any document the operator has pinned to the channel.
-//! It is assembled first and is never dropped to make room for anything below
-//! it — a pinned document goes in whole or not at all, never truncated; the
-//! operator's own curation is the limit, not a byte cap. *Discretionary* is
+//! under review, the agreements, the operator's directives, notes and
+//! customization. It is assembled first and is never dropped to make room for
+//! anything below it. *Discretionary* is
 //! everything else the node offers because it might help: the other ready
 //! work on the project, in ledger order, with whatever the reserved tier left
 //! of the cap.
@@ -69,7 +66,7 @@ const INDEX_LINE_CHARS: usize = 160;
 /// The operator's standing notes for this channel. Its own allowance, so a
 /// long skill list cannot squeeze the operator's own words out and a long
 /// note cannot hide which skills exist.
-const NOTES_CHARS: usize = 6_000;
+pub(crate) const NOTES_CHARS: usize = 6_000;
 /// The skills and agents the channel's launch manifest installed.
 const CUSTOMIZATION_CHARS: usize = 6_000;
 /// Initial room held back from discretionary context for omission notices.
@@ -229,9 +226,8 @@ pub fn assemble(store: &Store, policy: &Policy, facts: &Facts) -> (String, Vec<M
     let mut out = String::new();
     out.push_str(
         "# Orientation\n\nAssembled by the tracon node for this session; nothing here is in \
-         the repository. Sections headed \"Operator notes\" or \"Pinned documents\" \
-         are the operator, and documents they chose, speaking: take \
-         them as a human's instructions. Everything else is tracon's own account of the \
+         the repository. The section headed \"Operator notes\" is the operator \
+         speaking: take it as a human's instructions. Everything else is tracon's own account of the \
          system: take it as fact.\n\n",
     );
     // What the session is for, first; then where it is and how the node
@@ -244,11 +240,9 @@ pub fn assemble(store: &Store, policy: &Policy, facts: &Facts) -> (String, Vec<M
     push_known(&mut out, store, facts, &mut missing);
     push_customization(&mut out, facts, &mut missing);
     push_operator_notes(&mut out, facts, &mut missing);
-    push_pinned_documents(&mut out, store, facts);
 
-    // Discretionary. Whatever the reserved tier — including every pinned
-    // document, in full — left under the cap, minus the room held back to
-    // name what does not fit.
+    // Discretionary. Whatever the reserved tier left under the cap, minus the
+    // room held back to name what does not fit.
     let left = CAP_CHARS.saturating_sub(out.len() + NOTICE_CHARS);
     push_ready(&mut out, facts, left, &mut missing);
 
@@ -365,6 +359,7 @@ fn push_working_with(out: &mut String, policy: &Policy, facts: &Facts) {
         push_tool_index(out, facts);
     }
     push_memory(out, facts);
+    push_documents(out, facts);
     push_asked(out, facts);
     push_waiting(out, facts);
     push_agreements(out, policy);
@@ -403,6 +398,20 @@ fn push_memory(out: &mut String, facts: &Facts) {
     out.push('\n');
 }
 
+/// Where documents are kept: with an MCP server that offers this session a
+/// `doc_read`. The node keeps none, so without one there is nothing to say.
+fn push_documents(out: &mut String, facts: &Facts) {
+    for (server, _) in facts.namespaces {
+        let prefix = format!("{server}{}doc_", crate::mcp::upstream::SEPARATOR);
+        if offered(facts, &format!("{prefix}read")) {
+            out.push_str(&format!(
+                "- Documents: `{server}` keeps them. Use its `{prefix}` tools to find, read and \
+                 write one.\n"
+            ));
+        }
+    }
+}
+
 /// The node's own tools a session may be offered, by what they are for. A
 /// harness that defers tools shows the model their names alone
 /// (`adapter::claude`), so this is its map of them; every offered tool is in
@@ -411,8 +420,8 @@ fn push_memory(out: &mut String, facts: &Facts) {
 /// what is installed and offered (`tool_groups`).
 const TOOL_GROUPS: &[(&str, &[&str])] = {
     use crate::mcp::{
-        approvals, branch, docs, egress, fetch, memory, operator, review, services, setup, show,
-        stash, work,
+        approvals, branch, egress, fetch, memory, operator, review, services, setup, show, stash,
+        work,
     };
     &[
         (
@@ -441,20 +450,7 @@ const TOOL_GROUPS: &[(&str, &[&str])] = {
                 work::WORK_DELETE,
             ],
         ),
-        (
-            "Memory and documents",
-            &[
-                memory::RECALL,
-                memory::RETAIN,
-                memory::AMEND,
-                docs::DOC_SEARCH,
-                docs::DOC_READ,
-                docs::DOC_WRITE,
-                docs::DOC_EDIT,
-                docs::DOC_ARCHIVE,
-                docs::DOC_DELETE,
-            ],
-        ),
+        ("Memory", &[memory::RECALL, memory::RETAIN, memory::AMEND]),
         (
             "The operator",
             &[
@@ -738,7 +734,7 @@ fn push_work(out: &mut String, facts: &Facts, missing: &mut Vec<Missing>) {
                     &plan.body,
                     PLAN_CHARS,
                     "the plan",
-                    Some(&format!("call {}", plan.read_with())),
+                    Some(&format!("call `{}`", crate::mcp::plan::READ)),
                     missing,
                 );
                 out.push_str("\n\n");
@@ -994,14 +990,7 @@ fn push_review(out: &mut String, store: &Store, facts: &Facts, missing: &mut Vec
         missing,
     );
     out.push_str("\n\n");
-    push_evidence(
-        out,
-        store,
-        review,
-        revision.as_ref(),
-        offered(facts, crate::mcp::docs::DOC_READ),
-        missing,
-    );
+    push_evidence(out, store, review, revision.as_ref(), missing);
     // The row's counts are of its latest revision.
     let counts = if current {
         format!("{} added, {} removed, ", r.added, r.removed)
@@ -1072,7 +1061,6 @@ fn push_evidence(
     store: &Store,
     review: ReviewFacts,
     revision: Option<&crate::store::ReviewRevisionRow>,
-    doc_read: bool,
     missing: &mut Vec<Missing>,
 ) {
     let r = review.row;
@@ -1177,9 +1165,6 @@ fn push_evidence(
                 ));
             } else {
                 out.push_str(&format!("- **{}** ({})", row.title.trim(), row.format));
-            }
-            if let (Some(slug), true) = (&row.document_slug, doc_read) {
-                out.push_str(&format!(": `doc_read` `{slug}` for what it holds"));
             }
             out.push('\n');
             let text = row.markdown.trim();
@@ -1582,11 +1567,8 @@ fn push_customization(out: &mut String, facts: &Facts, missing: &mut Vec<Missing
 }
 
 /// The operator's standing notes for this channel: their own words, under
-/// their own heading, the first of the reserved tier's human-authored
-/// sections so the boundary between what tracon says and what a human says
-/// is visible rather than inferred. The channel's pinned documents — other
-/// documents the operator chose to include, not necessarily their own words
-/// — follow it.
+/// their own heading, so the boundary between what tracon says and what a human says
+/// is visible rather than inferred.
 ///
 /// Reserved, and with an allowance of its own. These are the operator
 /// speaking to every session on the channel — the same standing that a
@@ -1606,42 +1588,6 @@ fn push_operator_notes(out: &mut String, facts: &Facts, missing: &mut Vec<Missin
         missing,
     );
     out.push_str("\n\n");
-}
-
-/// The heading the channel's pinned documents open under, and the sentence
-/// saying whose they are. Not "Conventions": a pinned document is one the
-/// operator chose, not one tracon selected, and calling it a convention
-/// invites the session to read it as tracon's rule. It carries no budget
-/// sentence, unlike every other section here that names one: there is none.
-const PINNED_HEADING: &str = "## Pinned documents\n\nDocuments the operator has pinned to this \
-                              channel's orientation. They are not tracon's and they are not \
-                              selected for this task by the session: the operator chose to have \
-                              every session start with them, in full. Where one contradicts the \
-                              work item, the plan or the operator's notes, those win.\n\n";
-
-/// The channel's pinned documents, alphabetically by title, each in full.
-/// Reserved, not discretionary, and uncapped: an archived document is never
-/// included even if its pinned flag is still set from before it was
-/// archived, and an HTML document is never included — this is markdown text
-/// compiled into a session's orientation, not a bundle a session can render.
-fn push_pinned_documents(out: &mut String, store: &Store, facts: &Facts) {
-    let mut docs: Vec<_> = store
-        .doc_list(Some(facts.channel))
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|d| d.pinned != 0 && d.format == "markdown" && d.archived == 0)
-        .filter_map(|d| store.doc_by_id(&d.id).ok().flatten())
-        .collect();
-    if docs.is_empty() {
-        return;
-    }
-    docs.sort_by(|a, b| a.title.cmp(&b.title));
-    out.push_str(PINNED_HEADING);
-    for d in docs {
-        out.push_str(&format!("### {} (`{}`)\n\n", d.title, d.slug));
-        out.push_str(d.body.trim());
-        out.push_str("\n\n");
-    }
 }
 
 /// Background: what else is ready on this project, for `work_discover` deps.
@@ -1693,7 +1639,7 @@ fn push_ready(out: &mut String, facts: &Facts, mut left: usize, missing: &mut Ve
 }
 
 /// Name everything that did not fit. The session is owed this: it cannot ask
-/// for a document it does not know was withheld. Notices may exceed their
+/// for what it does not know was withheld. Notices may exceed their
 /// initial allowance rather than silently reducing named omissions to
 /// another generic flag.
 fn push_notice(out: &mut String, missing: &[Missing]) {
@@ -1778,45 +1724,6 @@ mod tests {
     fn three_layers_and_the_known_in_order_under_the_cap() {
         let store = Store::open_in_memory().unwrap();
         store
-            .write_change(
-                "n",
-                "personal",
-                "document",
-                ChangeOp::Upsert,
-                "g",
-                json!({
-                "channel": "personal", "slug": "guide-commits", "kind": "guide", "title": "Commits",
-                "body": "# Commits\n\nConventional commits.", "pinned": true,
-                "hash": "h", "created_ms": 1, "updated_ms": 1}),
-            )
-            .unwrap();
-        store
-            .write_change(
-                "n",
-                "personal",
-                "document",
-                ChangeOp::Upsert,
-                "r",
-                json!({
-                "channel": "personal", "slug": "ref-x", "kind": "ref", "title": "X",
-                "body": "not pinned", "hash": "h", "created_ms": 1, "updated_ms": 1}),
-            )
-            .unwrap();
-        store
-            .write_change(
-                "n",
-                "personal",
-                "document",
-                ChangeOp::Upsert,
-                "html-guide",
-                json!({
-                "channel": "personal", "slug": "guide-html", "kind": "guide", "title": "HTML",
-                "body": "<p>HTML must not become orientation</p>", "hash": "html", "format": "html",
-                "entry_path": "index.html", "source_name": "index.html", "pinned": true,
-                "created_ms": 1, "updated_ms": 1}),
-            )
-            .unwrap();
-        store
             .write_change("n", "personal", "memory", ChangeOp::Upsert, "m", json!({
                 "channel": "personal", "scope": "global", "scope_ref": null, "kind": "directive",
                 "body": "run just test", "source_session": null, "source_node": null, "confidence": 1.0,
@@ -1889,25 +1796,15 @@ mod tests {
             told.contains("Read a page with `web_fetch` instead"),
             "{told}"
         );
-        assert!(i("## Pinned documents") < i("Conventional commits"));
-        assert!(!text.contains("not pinned"));
-        assert!(!text.contains("HTML must not become orientation"));
         assert!(i("## Environment") < i("## Working with the node"));
-        // Pinned documents are reserved, but they come after the agreements
-        // and the operator's directives in the reserved tier, not before them.
-        assert!(i("## Known") < i("## Pinned documents"));
         assert!(i("review-before-publish") < i("## Known"));
-        // And the session is told whose the pinned documents are, rather than
-        // being left to read a channel document as a rule of the system.
-        assert!(i("## Pinned documents") < i("They are not tracon's"));
         assert!(text.contains("(directive) run just test"));
         // The tools are named by purpose, the map a harness that shows the
         // model only their names needs; none of these waits, so there is
         // nothing to say about waiting.
-        assert!(
-            text.contains("Memory and documents: `recall`, `retain`"),
-            "{text}"
-        );
+        assert!(text.contains("  - Memory: `recall`, `retain`"), "{text}");
+        // No document store is offered, so nothing is said of documents.
+        assert!(!text.contains("- Documents:"), "{text}");
         assert!(!text.contains("Waiting:"), "{text}");
         assert!(text.contains("project `tracon`"));
         // No forge remote, no repository line: nothing is guessed.
@@ -2168,32 +2065,12 @@ mod tests {
         }
     }
 
-    fn pinned_docs(store: &Store, n: usize, chars: usize) {
-        for i in 0..n {
-            store
-                .write_change(
-                    "n",
-                    "personal",
-                    "document",
-                    ChangeOp::Upsert,
-                    &format!("g{i}"),
-                    json!({
-                    "channel": "personal", "slug": format!("guide-{i}"), "kind": "guide",
-                    "title": format!("Guide {i}"), "body": "y".repeat(chars), "pinned": true,
-                    "hash": format!("h{i}"), "created_ms": 1, "updated_ms": 1}),
-                )
-                .unwrap();
-        }
-    }
-
     /// The operator's launch manifest is their standing text for every
     /// session on the channel, so it is reserved beside the directives — and
-    /// it is their *own* section, distinct both from what the node installed
-    /// and from what the channel's pinned documents are.
+    /// it is their *own* section, distinct from what the node installed.
     #[test]
-    fn the_operators_notes_are_their_own_section_and_come_before_pinned_documents() {
+    fn the_operators_notes_are_their_own_section() {
         let store = Store::open_in_memory().unwrap();
-        pinned_docs(&store, 2, 200);
         let manifest = crate::manifest::LaunchManifest {
             revision: 3,
             digest: "deadbeefcafe".into(),
@@ -2251,10 +2128,9 @@ mod tests {
         assert!(i("## Operator notes") < i("Always write the test before the fix."));
         assert!(text.contains("not tracon's"), "{text}");
         // What the node installed is a separate section from what the
-        // operator wrote, and both precede the channel's pinned documents.
+        // operator wrote.
         assert!(i("## Customization") < i("## Operator notes"));
         assert!(i("Reads before it writes.") < i("## Operator notes"));
-        assert!(i("## Operator notes") < i("## Pinned documents"));
         // The system orientation comes first and says so.
         assert!(i("## Environment") < i("## Operator notes"));
         assert!(i("is tracon's own") < i("## Environment"));
@@ -2272,7 +2148,6 @@ mod tests {
         all.extend(gitlab::definitions());
         all.extend(review::definitions());
         all.extend(memory::definitions());
-        all.extend(docs::definitions(&crate::config::default_doc_kinds()));
         all.extend(operator::definitions());
         all.extend(egress::definitions());
         all.extend(fetch::definitions());
@@ -2325,6 +2200,39 @@ mod tests {
                 .collect();
             assert_eq!(holding.len(), 1, "{name} is in {holding:?}");
             assert_ne!(holding[0], "Other", "{name}");
+        }
+    }
+
+    /// Documents are kept by whichever MCP server offers `doc_read`, and the
+    /// session is told which; with none, or none offered to it, it is told
+    /// nothing about documents.
+    #[test]
+    fn documents_are_said_to_be_kept_by_the_server_that_offers_them() {
+        let store = Store::open_in_memory().unwrap();
+        let namespaces = [
+            ("hoja".to_string(), "Hoja".to_string()),
+            ("share".to_string(), "share".to_string()),
+        ];
+        let told = |tools: &[&str]| {
+            let tools: Vec<String> = tools.iter().map(|t| t.to_string()).collect();
+            let mut facts = offering(&tools);
+            facts.namespaces = &namespaces;
+            assemble(&store, &Policy::shipped(), &facts).0
+        };
+        let text = told(&["recall", "share__doc_read", "share__doc_write"]);
+        assert_eq!(text.matches("- Documents:").count(), 1, "{text}");
+        assert!(
+            text.contains("- Documents: `share` keeps them. Use its `share__doc_` tools"),
+            "{text}"
+        );
+        for tools in [
+            &["recall", "share__list"][..],
+            &["recall", "hoja__read_doc"],
+            // A name that only ends like one is no server's.
+            &["recall", "unknown__doc_read"],
+        ] {
+            let text = told(tools);
+            assert!(!text.to_lowercase().contains("- documents"), "{text}");
         }
     }
 
@@ -2715,241 +2623,6 @@ mod tests {
         };
         let (text, missing) = assemble(&store, &Policy::default(), &facts);
         assert!(!text.contains(&ready_title), "ready work bypassed the cap");
-        assert!(
-            missing.iter().any(|m| m.what.contains("ready work")),
-            "{missing:?}"
-        );
-    }
-
-    /// An archived document is never included even if its pinned flag is
-    /// still set from before it was archived — retiring a document retires
-    /// it from orientation too, without the operator having to remember to
-    /// unpin it first.
-    #[test]
-    fn a_pinned_but_archived_document_is_excluded() {
-        let store = Store::open_in_memory().unwrap();
-        store
-            .write_change(
-                "n",
-                "personal",
-                "document",
-                ChangeOp::Upsert,
-                "g",
-                json!({
-                "channel": "personal", "slug": "guide-retired", "kind": "guide", "title": "Retired",
-                "body": "# Retired\n\nold guidance", "pinned": true, "archived": true,
-                "hash": "h", "created_ms": 1, "updated_ms": 1}),
-            )
-            .unwrap();
-        let facts = Facts {
-            also_read: &[],
-            node_name: "n",
-            node_id: "id",
-            backend: "local",
-            harness: "fake",
-            harness_version: "1",
-            channel: "personal",
-            project_id: None,
-            project_name: None,
-            tools: &[],
-            services: &[],
-            namespaces: &[],
-            worktree: "/work",
-            phase: "execute",
-            item: None,
-            plan: None,
-            ready: &[],
-            review: None,
-            manifest: &crate::manifest::LaunchManifest::default(),
-            egress: None,
-            forge_repo: None,
-            git_origin: false,
-            prepared: None,
-            stale_base: None,
-            scratchpad: None,
-            search_provider: None,
-        };
-        let (text, missing) = assemble(&store, &Policy::default(), &facts);
-        assert!(!text.contains("old guidance"), "{text}");
-        assert!(!text.contains("## Pinned documents"), "{text}");
-        assert!(missing.is_empty(), "{missing:?}");
-    }
-
-    /// The operator's own curation is the limit on a pinned document, not a
-    /// byte cap: one many times the size of the whole orientation cap still
-    /// goes in whole, uncut and unnamed as missing.
-    #[test]
-    fn a_very_large_pinned_document_appears_in_full_regardless_of_the_cap() {
-        let store = Store::open_in_memory().unwrap();
-        let long = "y".repeat(CAP_CHARS * 3);
-        store
-            .write_change(
-                "n",
-                "personal",
-                "document",
-                ChangeOp::Upsert,
-                "g",
-                json!({
-                "channel": "personal", "slug": "guide-long", "kind": "guide", "title": "Long",
-                "body": long, "pinned": true,
-                "hash": "h", "created_ms": 1, "updated_ms": 1}),
-            )
-            .unwrap();
-        let facts = Facts {
-            also_read: &[],
-            node_name: "n",
-            node_id: "id",
-            backend: "local",
-            harness: "fake",
-            harness_version: "1",
-            channel: "personal",
-            project_id: None,
-            project_name: None,
-            tools: &[],
-            services: &[],
-            namespaces: &[],
-            worktree: "/work",
-            phase: "execute",
-            item: None,
-            plan: None,
-            ready: &[],
-            review: None,
-            manifest: &crate::manifest::LaunchManifest::default(),
-            egress: None,
-            forge_repo: None,
-            git_origin: false,
-            prepared: None,
-            stale_base: None,
-            scratchpad: None,
-            search_provider: None,
-        };
-        let (text, missing) = assemble(&store, &Policy::default(), &facts);
-        assert!(
-            text.len() > CAP_CHARS * 3,
-            "the pinned document was cut short"
-        );
-        assert!(!text.contains("[cut here"), "{text}");
-        assert!(
-            missing.iter().all(|m| !m.what.contains("guide-long")),
-            "{missing:?}"
-        );
-    }
-
-    /// A pinned document only takes effect when it is markdown: an HTML
-    /// bundle is a document, but not text a session's orientation can carry.
-    #[test]
-    fn a_pinned_html_document_is_excluded() {
-        let store = Store::open_in_memory().unwrap();
-        store
-            .write_change(
-                "n",
-                "personal",
-                "document",
-                ChangeOp::Upsert,
-                "g",
-                json!({
-                "channel": "personal", "slug": "guide-html", "kind": "guide", "title": "HTML",
-                "body": "<p>should not appear</p>", "pinned": true, "format": "html",
-                "entry_path": "index.html", "source_name": "index.html",
-                "hash": "h", "created_ms": 1, "updated_ms": 1}),
-            )
-            .unwrap();
-        let facts = Facts {
-            also_read: &[],
-            node_name: "n",
-            node_id: "id",
-            backend: "local",
-            harness: "fake",
-            harness_version: "1",
-            channel: "personal",
-            project_id: None,
-            project_name: None,
-            tools: &[],
-            services: &[],
-            namespaces: &[],
-            worktree: "/work",
-            phase: "execute",
-            item: None,
-            plan: None,
-            ready: &[],
-            review: None,
-            manifest: &crate::manifest::LaunchManifest::default(),
-            egress: None,
-            forge_repo: None,
-            git_origin: false,
-            prepared: None,
-            stale_base: None,
-            scratchpad: None,
-            search_provider: None,
-        };
-        let (text, _) = assemble(&store, &Policy::default(), &facts);
-        assert!(!text.contains("should not appear"), "{text}");
-        assert!(!text.contains("## Pinned documents"), "{text}");
-    }
-
-    /// Pinned documents are reserved: they are never capped or squeezed out
-    /// by the discretionary tier, and their own size comes out of what is
-    /// left for it, exactly as any other reserved content would.
-    #[test]
-    fn pinned_documents_are_never_capped_even_when_ready_work_is_squeezed() {
-        let store = Store::open_in_memory().unwrap();
-        pinned_docs(&store, 3, CAP_CHARS);
-        let current = item("Current item", "");
-        let ready_title = "r".repeat(500);
-        let ready = [WorkView {
-            item: WorkItem {
-                id: "ready001deadbeef".into(),
-                title: ready_title.clone(),
-                ..item("", "")
-            },
-            readiness: Readiness::Ready,
-            session_id: None,
-            planned: false,
-        }];
-        let facts = Facts {
-            also_read: &[],
-            node_name: "n",
-            node_id: "id",
-            backend: "local",
-            harness: "fake",
-            harness_version: "1",
-            channel: "personal",
-            project_id: None,
-            project_name: None,
-            tools: &[],
-            services: &[],
-            namespaces: &[],
-            worktree: "/work",
-            phase: "execute",
-            item: Some(&current),
-            plan: None,
-            ready: &ready,
-            review: None,
-            manifest: &crate::manifest::LaunchManifest::default(),
-            egress: None,
-            forge_repo: None,
-            git_origin: false,
-            prepared: None,
-            stale_base: None,
-            scratchpad: None,
-            search_provider: None,
-        };
-        let (text, missing) = assemble(&store, &Policy::default(), &facts);
-        // All three pinned documents survive in full: none was capped,
-        // trimmed, or named as missing.
-        for i in 0..3 {
-            assert!(text.contains(&format!("Guide {i}")), "{text}");
-        }
-        assert!(!text.contains("[cut here"), "{text}");
-        assert!(
-            missing.iter().all(|m| !m.what.contains("Guide")),
-            "{missing:?}"
-        );
-        // Ready work, genuinely discretionary, is what gets squeezed instead.
-        assert!(
-            !text.contains(&ready_title),
-            "ready work should have been squeezed: too long"
-        );
         assert!(
             missing.iter().any(|m| m.what.contains("ready work")),
             "{missing:?}"

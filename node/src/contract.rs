@@ -671,7 +671,7 @@ fn check_trailer(trailer: &Value, reading: &Reading, digest: [u8; 32]) -> Result
 
 /// The export's documents written out as document export writes them:
 /// `<dir>/<channel>/<slug>.md`, archived ones under `archive/`. Markdown
-/// only, as document export does; returns how many were written and how
+/// only; returns how many were written and how
 /// many skipped (HTML, or a channel or slug that is not a safe file name).
 pub fn write_documents(dir: &Path, documents: &[Value]) -> std::io::Result<(usize, usize)> {
     use std::collections::BTreeMap;
@@ -707,11 +707,16 @@ pub fn write_documents(dir: &Path, documents: &[Value]) -> std::io::Result<(usiz
                 slug: slug.to_string(),
                 body: body.to_string(),
                 archived: row["archived"].as_i64().unwrap_or(0) != 0,
+                html: false,
             });
     }
     let mut written = 0;
     for (channel, docs) in by_channel {
-        let report = crate::corpus::export::sync_dir(&dir.join(&channel), &docs, &[])?;
+        let report = crate::corpus::export::sync_dir(
+            &dir.join(&channel),
+            &docs,
+            &[crate::mcp::docs::PLAN, crate::mcp::docs::SHOWN],
+        )?;
         written += report.written + report.unchanged;
     }
     Ok((written, skipped))

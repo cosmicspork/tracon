@@ -1645,20 +1645,12 @@ async fn a_refused_channel_does_not_stop_the_others_embedding() {
     shared.set_gateway(gateway);
     let e = tracon::embed::Embedder::new(Arc::new(cfg), h.store.clone(), reqwest::Client::new())
         .sharing(shared);
-    let err = e
-        .index_record("memory", "m1", "elsewhere", "text")
-        .await
-        .unwrap_err();
+    let err = e.index_record("m1", "elsewhere", "text").await.unwrap_err();
     assert!(
         matches!(&err, tracon::embed::EmbedError::Refused { channel, .. } if channel == "elsewhere"),
         "{err}"
     );
-    assert_eq!(
-        e.index_record("memory", "m2", "work", "text")
-            .await
-            .unwrap(),
-        1
-    );
+    assert_eq!(e.index_record("m2", "work", "text").await.unwrap(), 1);
     // The rebuild says which channel it could not do, once it has done the rest.
     assert!(tracon::embed::rebuild(&e).await.is_err());
     let near = e.neighbours(None, "question", 5).await;

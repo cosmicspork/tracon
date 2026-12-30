@@ -117,8 +117,8 @@ fn tidy(text: &str) -> String {
 mod tests {
     use super::*;
     use crate::mcp::{
-        approvals, docs, egress, github, gitlab, memory, operator, review, services, setup, show,
-        stash, work,
+        approvals, egress, github, gitlab, memory, operator, review, services, setup, show, stash,
+        work,
     };
     use crate::session::Phase;
 
@@ -128,7 +128,6 @@ mod tests {
         all.extend(gitlab::definitions());
         all.extend(review::definitions());
         all.extend(memory::definitions());
-        all.extend(docs::definitions(&crate::config::default_doc_kinds()));
         all.extend(operator::definitions());
         all.extend(egress::definitions());
         all.extend(crate::mcp::fetch::definitions());
@@ -171,7 +170,6 @@ mod tests {
     fn every_tool_the_shipped_bundle_asks_says_so() {
         use crate::policy::{Policy, Request, Verdict};
         let policy = Policy::shipped();
-        let kinds = crate::config::default_doc_kinds();
         let none = serde_json::json!({});
         let before_the_gate = [
             operator::ASK,
@@ -203,7 +201,6 @@ mod tests {
                 resource: None,
                 command: None,
                 arguments: Some(&none),
-                doc_kinds: Some(&kinds),
                 server_read_hint: false,
             });
             let said = tool["description"].as_str().unwrap();

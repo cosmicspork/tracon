@@ -297,7 +297,8 @@ async fn continuing_a_written_plan_executes_it() {
         .map(|(text, _)| text)
         .unwrap_or_default();
     assert!(note.starts_with("Carry out work item"), "{note}");
-    assert!(note.contains(&format!("`doc_read` for `{slug}`")), "{note}");
+    assert!(note.contains("`plan_read` returns it whole"), "{note}");
+    assert!(!note.contains(&slug), "{note}");
     assert!(note.contains("`submit_review`"), "{note}");
 
     let other = new_item(&h, "Build the ledger", vec![]);

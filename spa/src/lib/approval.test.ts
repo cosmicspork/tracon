@@ -190,18 +190,6 @@ test('a decided approval shows the preview it was decided on, read-only, and its
   expect(markup).toContain('<summary>Arguments as the agent sent them</summary>')
 })
 
-test('a document write diffs the draft against the document as it stands, or as all added when new', () => {
-  const document = { body: '# Plan\n\nOne.\nTwo.', hash: 'h', format: 'markdown', title: 'Plan', updated_ms: 1 }
-  const edit = replacement({ document }, { slug: 'plan-foo', body: '# Plan\n\nOne.\nThree.' })!
-  expect(edit).toMatchObject({ created: false, title: 'Plan', format: 'markdown', added: 1, removed: 1 })
-  // The operator's edit is the draft the diff is taken from.
-  expect(replacement({ document }, { body: document.body })).toMatchObject({ added: 0, removed: 0 })
-  const fresh = replacement({ document: null }, { body: '# New\n\nBody.' })!
-  expect(fresh).toMatchObject({ created: true, title: null, added: 3, removed: 0 })
-  // A tool that replaces nothing sends no document at all.
-  expect(replacement({}, { body: 'x' })).toBeNull()
-})
-
 test('an issue edit diffs its body against the issue as it stands, and names a new title', () => {
   const issue = {
     number: 3,
@@ -214,36 +202,12 @@ test('an issue edit diffs its body against the issue as it stands, and names a n
     hash: 'h',
   }
   const edit = replacement({ issue }, { number: 3, body: 'It breaks.\nOn Firefox.' })!
-  expect(edit).toMatchObject({ subject: 'issue', created: false, added: 1, removed: 1 })
+  expect(edit).toMatchObject({ subject: 'issue', added: 1, removed: 1 })
   expect(edit.label).toBe('edit · #3 “Export fails”')
   // An edit that leaves the body out leaves it as it is.
   const retitled = replacement({ issue }, { number: 3, title: 'Export fails on Safari' })!
   expect(retitled).toMatchObject({ added: 0, removed: 0 })
   expect(retitled.label).toBe('edit · #3 “Export fails” → “Export fails on Safari”')
-})
-
-test('a document edit diffs the body its edits make, sent by the node, against the document', () => {
-  const document = { body: '# Plan\n\nOne.\nTwo.', hash: 'h', format: 'markdown', title: 'Plan', updated_ms: 1 }
-  const edits = [{ old_str: 'Two.', new_str: 'Three.' }]
-  const edit = replacement({ document, proposed_body: '# Plan\n\nOne.\nThree.' }, { slug: 'plan-foo', edits })!
-  expect(edit).toMatchObject({ created: false, title: 'Plan', added: 1, removed: 1 })
-  // Edits that no longer apply make no body: nothing is shown as changed.
-  expect(replacement({ document, proposed_body: null }, { slug: 'plan-foo', edits })).toMatchObject({
-    added: 0,
-    removed: 0,
-  })
-  // A stray `body` argument can't stand in for the edits' body on the card.
-  expect(
-    replacement({ document, proposed_body: '# Plan\n\nOne.\nThree.' }, { slug: 'plan-foo', edits, body: document.body }),
-  ).toMatchObject({ added: 1, removed: 1 })
-})
-
-test('the diff names a change of format, from the document to what the call writes', () => {
-  const html = { body: '<p>x</p>', hash: 'h', format: 'html', title: 'Page', updated_ms: 1 }
-  expect(replacement({ document: html }, { body: '# x' })!.format).toBe('html → markdown')
-  expect(replacement({ document: html }, { body: '<p>y</p>', format: 'html' })!.format).toBe('html')
-  expect(replacement({ document: null }, { body: '<p>y</p>', format: 'html' })!.format).toBe('html')
-  expect(replacement({ document: null }, { body: '# y' })!.format).toBe('markdown')
 })
 
 test('a memory amendment diffs the draft against the memory as it stands, and says when it is gone', () => {
@@ -260,8 +224,6 @@ test('a memory amendment diffs the draft against the memory as it stands, and sa
   expect(edit).toMatchObject({
     subject: 'memory',
     label: 'edit · fact · global',
-    created: false,
-    format: null,
     added: 1,
     removed: 1,
   })
@@ -279,10 +241,8 @@ test('a memory amendment diffs the draft against the memory as it stands, and sa
   // Gone while it waited: nothing to diff, and the page says Allow would fail.
   expect(replacement({ memory: null }, { body: 'x' })).toBeNull()
   expect(amendsNothing({ memory: null })).toBe(true)
-  // A document write is headed as one, and nothing else is a memory.
-  const document = { body: 'a', hash: 'h', format: 'markdown', title: 'Plan', updated_ms: 1 }
-  expect(replacement({ document }, { body: 'b' })).toMatchObject({ subject: 'document', label: 'edit · “Plan”' })
-  expect(replacement({ document: null }, { body: 'b' })).toMatchObject({ label: 'new document' })
+  // A call that rewrites neither has nothing to compare.
+  expect(replacement({}, { body: 'x' })).toBeNull()
   expect(amendsNothing({})).toBe(false)
 })
 

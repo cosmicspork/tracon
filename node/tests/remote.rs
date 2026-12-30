@@ -6,7 +6,7 @@
 
 #[path = "support/mod.rs"]
 mod support;
-use support::harness::{harness_with, Harness};
+use support::harness::{ask_about_retain, fact, harness_with, retained, Harness};
 use support::http::{call, call_local};
 use support::state;
 
@@ -239,9 +239,6 @@ async fn a_remote_agent_is_offered_content_and_refused_the_rest_by_name() {
     let h = harness_with(config()).await;
     let tools = listed(&h, "ana").await;
     for offered in [
-        "doc_read",
-        "doc_search",
-        "doc_write",
         "recall",
         "retain",
         "work_list",
@@ -259,7 +256,6 @@ async fn a_remote_agent_is_offered_content_and_refused_the_rest_by_name() {
         "session_status",
         "provider_cli_run",
         "work_close",
-        "doc_delete",
         "web_fetch",
         "show_work",
         "ask_operator",
@@ -282,14 +278,9 @@ async fn a_remote_agent_is_offered_content_and_refused_the_rest_by_name() {
 }
 
 /// Ask for something the operator decides, as `sub`.
-async fn ask(h: &Harness, sub: &str, slug: &str) -> String {
-    let (_, v) = mcp_as(
-        h,
-        sub,
-        CHANNEL,
-        tool_call("doc_write", json!({ "slug": slug, "body": "hello" })),
-    )
-    .await;
+async fn ask(h: &Harness, sub: &str, body: &str) -> String {
+    ask_about_retain(h);
+    let (_, v) = mcp_as(h, sub, CHANNEL, tool_call("retain", fact(body))).await;
     let (err, out) = outcome(&v);
     assert!(!err, "{out}");
     assert_eq!(out["state"], "awaiting_operator", "{out}");
@@ -312,13 +303,14 @@ async fn status_as(h: &Harness, sub: Option<&str>, id: &str) -> (bool, Value) {
 async fn what_a_remote_agent_asks_for_is_its_own_and_runs_as_it() {
     state::isolate();
     let h = harness_with(config()).await;
+    ask_about_retain(&h);
     // A label header means nothing on this door: the lane is derived.
     let bearer = format!("Bearer {}", token_for("ana"));
     let (_, v) = send(
         &remote_app(&h),
         &format!("/mcp/remote/{CHANNEL}"),
         &[("authorization", &bearer), ("x-tracon-agent", "spoof")],
-        tool_call("doc_write", json!({ "slug": "plan-r", "body": "hello" })),
+        tool_call("retain", fact("hello")),
     )
     .await;
     let (_, out) = outcome(&v);
@@ -337,7 +329,7 @@ async fn what_a_remote_agent_asks_for_is_its_own_and_runs_as_it() {
     assert_eq!(out["state"], "still_waiting", "{out}");
 
     // The same call from another agent is another card.
-    let other = ask(&h, "bo", "plan-r").await;
+    let other = ask(&h, "bo", "hello").await;
     assert_ne!(other, id);
     // And the reverse: ana does not read bo's.
     let (err, _) = status_as(&h, Some("ana"), &other).await;
@@ -360,10 +352,7 @@ async fn what_a_remote_agent_asks_for_is_its_own_and_runs_as_it() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert_eq!(out["state"], "succeeded", "{out}");
-    assert_eq!(
-        h.store.doc_get(CHANNEL, "plan-r").unwrap().unwrap().body,
-        "hello"
-    );
+    assert_eq!(retained(&h, CHANNEL, "hello"), 1);
 
     // Logged as the remote agent, apart from the operator's own lanes.
     let (_, log) = call(
@@ -411,11 +400,12 @@ async fn what_a_remote_agent_asks_for_is_its_own_and_runs_as_it() {
 async fn a_harness_of_the_operators_cannot_label_itself_a_remote_agent() {
     state::isolate();
     let h = harness_with(config()).await;
+    ask_about_retain(&h);
     let (_, v) = send(
         &h.operator,
         &format!("/mcp/external/{CHANNEL}"),
         &[("x-tracon-agent", "remote:homelab/ana")],
-        tool_call("doc_write", json!({ "slug": "plan-s", "body": "x" })),
+        tool_call("retain", fact("x")),
     )
     .await;
     let (_, out) = outcome(&v);
@@ -583,7 +573,7 @@ async fn a_modern_client_discovers_and_lists_with_no_handshake() {
         .iter()
         .filter_map(|t| t["name"].as_str())
         .collect();
-    assert!(names.contains(&"doc_read"), "{names:?}");
+    assert!(names.contains(&"recall"), "{names:?}");
     assert!(!names.contains(&"submit_review"), "{names:?}");
 }
 

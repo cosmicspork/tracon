@@ -65,11 +65,11 @@ pub fn router(state: AppState) -> Router {
     state.manager.set_adapter(state.adapter.clone());
     let preview_origin = state
         .cfg
-        .docs
-        .preview_origin()
+        .preview
+        .origin()
         .expect("validated preview origin");
     // The origins this interface is allowed to frame: the node's own
-    // document preview listener, which is sandboxed untrusted HTML, and its
+    // preview listener, which is sandboxed untrusted HTML, and its
     // own origin, where plugin pages are served (`plugin_ui`), each under a
     // CSP sandbox that makes its origin opaque.
     let security_headers = OperatorSecurityHeaders {
@@ -284,23 +284,12 @@ pub fn router(state: AppState) -> Router {
                 .delete(api::delete_work),
         )
         .route("/api/docs", get(api::list_docs))
-        .route("/api/docs/reindex", post(api::reindex_docs))
-        .route("/api/docs/kinds", get(api::doc_kinds))
+        .route("/api/docs/{channel}/{slug}", get(api::get_doc))
         .route(
-            "/api/docs/{channel}/{slug}",
-            get(api::get_doc).put(api::put_doc).delete(api::delete_doc),
+            "/api/shown/{channel}/{slug}/preview",
+            post(api::preview_shown),
         )
-        .route(
-            "/api/docs/{channel}/{slug}/html",
-            post(api::import_html).layer(DefaultBodyLimit::max(
-                crate::corpus::html::MAX_BUNDLE_BYTES + 1024 * 1024,
-            )),
-        )
-        .route(
-            "/api/docs/{channel}/{slug}/download",
-            get(api::download_doc),
-        )
-        .route("/api/docs/{channel}/{slug}/preview", post(api::preview_doc))
+        .route("/api/embed/reindex", post(api::reindex))
         .route(
             "/api/memories",
             get(api::list_memories).post(api::add_memory),
@@ -1237,14 +1226,14 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
         tokio::spawn(boundary_upkeep(state.clone(), backends.clone()));
     }
     tokio::spawn(runtimes_upkeep(state.clone()));
-    let preview_listen = cfg.docs.preview_listen;
+    let preview_listen = cfg.preview.listen;
     let preview_listener = tokio::net::TcpListener::bind(preview_listen)
         .await
         .with_context(|| format!("bind HTML preview listener {preview_listen}"))?;
     let preview_app = preview::router(store.clone(), state.manager.previews().clone());
     tracing::info!(
         listen = %preview_listen,
-        origin = %cfg.docs.preview_origin().expect("validated configuration"),
+        origin = %cfg.preview.origin().expect("validated configuration"),
         "HTML preview listener"
     );
     tokio::spawn(async move {
@@ -1499,9 +1488,6 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
     // This node's own vector index. Derived state, rebuilt from the corpus, so
     // it starts after everything that writes the corpus and never gates it.
     tokio::spawn(crate::embed::run(state.manager.embedder(), bus.clone()));
-
-    // The documents written back out as files, when `[docs] export_dir` says where.
-    tokio::spawn(crate::corpus::export::run(store.clone(), cfg.clone()));
 
     // Files handed to external harnesses, pruned past their day.
     tokio::spawn(crate::external_files::run());

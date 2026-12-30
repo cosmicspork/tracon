@@ -2,9 +2,7 @@
   import Review from './routes/Review.svelte'
   import Approval from './routes/Approval.svelte'
   import IssueDraft from './routes/IssueDraft.svelte'
-  import Doc from './routes/Doc.svelte'
-  import DocPreview from './routes/DocPreview.svelte'
-  import Docs from './routes/Docs.svelte'
+  import ShownPreview from './routes/ShownPreview.svelte'
   import Memories from './routes/Memories.svelte'
   import Schedules from './routes/Schedules.svelte'
   import Plugin from './routes/Plugin.svelte'
@@ -209,8 +207,8 @@
   <DeviceApproval id={approving.id} ondone={closeApproval} />
 {:else if homeConfirming.ask}
   <HomeConfirm ask={homeConfirming.ask} ondone={closeHomeConfirm} />
-{:else if screen.name === 'doc-preview'}
-  <DocPreview channel={screen.channel} slug={screen.slug} />
+{:else if screen.name === 'shown-preview'}
+  <ShownPreview channel={screen.channel} slug={screen.slug} />
 {:else}
 <div class="shell" class:narrow={collapsed}>
   <nav class="rail">
@@ -284,10 +282,6 @@
       <Work />
     {:else if screen.name === 'more'}
       <More />
-    {:else if screen.name === 'doc'}
-      <Doc channel={screen.channel} slug={screen.slug} edit={screen.edit} />
-    {:else if screen.name === 'docs'}
-      <Docs />
     {:else if screen.name === 'memories'}
       <Memories />
     {:else if screen.name === 'schedules'}

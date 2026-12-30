@@ -6,7 +6,7 @@
 
 #[path = "support/mod.rs"]
 mod support;
-use support::harness::{harness, Harness};
+use support::harness::{ask_about_retain, fact, harness, retained, Harness};
 use support::http::call;
 use support::state;
 
@@ -85,22 +85,13 @@ async fn settled(h: &Harness, id: &str) -> String {
     panic!("approval {id} never settled");
 }
 
-fn body(h: &Harness, slug: &str) -> Option<String> {
-    h.store.doc_get("work", slug).unwrap().map(|d| d.body)
-}
-
 #[tokio::test]
 async fn an_allowed_approval_runs_once_and_is_never_decided_again() {
     state::isolate();
     let h = harness().await;
+    ask_about_retain(&h);
     let token = session(&h).await;
-    let id = ask(
-        &h,
-        &token,
-        "doc_write",
-        json!({ "slug": "plan-once", "body": "as asked" }),
-    )
-    .await;
+    let id = ask(&h, &token, "retain", fact("as asked")).await;
     let hash = read(&h, &id).await["arguments_hash"]
         .as_str()
         .unwrap()
@@ -119,7 +110,7 @@ async fn an_allowed_approval_runs_once_and_is_never_decided_again() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{v}");
     assert_eq!(h.store.get_approval(&id).unwrap().unwrap().state, "pending");
-    assert_eq!(body(&h, "plan-once"), None);
+    assert_eq!(retained(&h, "work", "as asked"), 0);
 
     let (status, v) = answer(
         &h,
@@ -129,32 +120,28 @@ async fn an_allowed_approval_runs_once_and_is_never_decided_again() {
     .await;
     assert_eq!(status, StatusCode::OK, "{v}");
     assert_eq!(settled(&h, &id).await, "succeeded");
-    assert_eq!(body(&h, "plan-once").as_deref(), Some("as asked"));
+    assert_eq!(retained(&h, "work", "as asked"), 1);
+    assert_eq!(retained(&h, "work", "replayed"), 0);
 
     // The same answer again, an edited one, or a refusal: each is refused,
     // and nothing runs a second time.
     for again in [
         json!({ "option_id": "allow_once", "arguments_hash": hash }),
         json!({ "option_id": "allow_once",
-                "arguments": { "slug": "plan-once", "body": "replayed" } }),
+                "arguments": fact("replayed") }),
         json!({ "option_id": "reject_once", "reason": "too late" }),
     ] {
         let (status, v) = answer(&h, &id, again.clone()).await;
         assert_eq!(status, StatusCode::CONFLICT, "{again}: {v}");
     }
-    assert_eq!(body(&h, "plan-once").as_deref(), Some("as asked"));
+    assert_eq!(retained(&h, "work", "as asked"), 1);
+    assert_eq!(retained(&h, "work", "replayed"), 0);
     let a = h.store.get_approval(&id).unwrap().unwrap();
     assert_eq!(a.state, "succeeded");
     assert_eq!(a.edited_arguments, None);
 
     // A settled approval is not reused: the same call asks anew.
-    let again = ask(
-        &h,
-        &token,
-        "doc_write",
-        json!({ "slug": "plan-once", "body": "as asked" }),
-    )
-    .await;
+    let again = ask(&h, &token, "retain", fact("as asked")).await;
     assert_ne!(again, id);
     assert_eq!(
         h.store.get_approval(&again).unwrap().unwrap().state,
@@ -168,45 +155,29 @@ async fn an_allowed_approval_runs_once_and_is_never_decided_again() {
 async fn what_runs_is_the_call_as_read_or_the_operators_edit_of_it() {
     state::isolate();
     let h = harness().await;
+    ask_about_retain(&h);
     let token = session(&h).await;
-    let first = ask(
-        &h,
-        &token,
-        "doc_write",
-        json!({ "slug": "plan-a", "body": "draft a" }),
-    )
-    .await;
+    let first = ask(&h, &token, "retain", fact("draft a")).await;
     // A second, different ask is its own approval, and allowing the first
     // runs the first's arguments, not the latest.
-    let second = ask(
-        &h,
-        &token,
-        "doc_write",
-        json!({ "slug": "plan-a", "body": "draft b" }),
-    )
-    .await;
+    let second = ask(&h, &token, "retain", fact("draft b")).await;
     assert_ne!(first, second);
     let (status, _) = answer(&h, &first, json!({ "option_id": "allow_once" })).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(settled(&h, &first).await, "succeeded");
-    assert_eq!(body(&h, "plan-a").as_deref(), Some("draft a"));
+    assert_eq!(retained(&h, "work", "draft a"), 1);
+    assert_eq!(retained(&h, "work", "draft b"), 0);
     assert_eq!(
         h.store.get_approval(&second).unwrap().unwrap().state,
         "pending"
     );
 
-    let edited = ask(
-        &h,
-        &token,
-        "doc_write",
-        json!({ "slug": "plan-e", "body": "the agent's words" }),
-    )
-    .await;
+    let edited = ask(&h, &token, "retain", fact("the agent's words")).await;
     let (status, v) = answer(
         &h,
         &edited,
         json!({ "option_id": "allow_once",
-                "arguments": { "slug": "plan-other", "body": "the operator's words" } }),
+                "arguments": { "kind": "fact", "scope": "global", "body": 5 } }),
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
@@ -218,12 +189,13 @@ async fn what_runs_is_the_call_as_read_or_the_operators_edit_of_it() {
         &h,
         &edited,
         json!({ "option_id": "allow_once",
-                "arguments": { "slug": "plan-e", "body": "the operator's words" } }),
+                "arguments": fact("the operator's words") }),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{v}");
     assert_eq!(settled(&h, &edited).await, "succeeded");
-    assert_eq!(body(&h, "plan-e").as_deref(), Some("the operator's words"));
+    assert_eq!(retained(&h, "work", "the operator's words"), 1);
+    assert_eq!(retained(&h, "work", "the agent's words"), 0);
 }
 
 /// An egress card opens the host it asked about and runs no call, so an

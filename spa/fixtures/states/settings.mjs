@@ -552,10 +552,10 @@ const DATA = {
     holding('sessions', 'Sessions', 'session', 1284, 38_221_504, null, 'Archiving ends a session and frees its workspace.'),
     holding('events', 'Session logs', 'event', 912_406, 301_884_416, null, 'Kept whole.'),
     holding('evidence', 'Candidates and evidence', 'candidate', 342, 41_009_152, null, 'Kept; a review may already be published.'),
-    holding('documents', 'Documents', 'document', 63, 4_812_800, { path: '/docs', label: 'Documents, one at a time' }, "Deletes replicate to the channel's nodes and the hub."),
+    holding('documents', 'Shown work and stored documents', 'document', 63, 4_812_800, null, 'Kept, read-only: the pages `show_work` stores, and the documents an older release wrote, which `tracon doc export` writes out as files.'),
     holding('memories', 'Memories', 'memory', 1, 812, { path: '/memories', label: 'Memories, one at a time' }, "Deletes replicate to the channel's nodes and the hub, and leave recall."),
     holding('work', 'Work items', 'work item', 118, 902_144, { path: '/tasks', label: 'Tasks, one item at a time' }, "Deletes replicate to the channel's nodes and the hub. Sessions keep their record."),
-    holding('index', 'Search index', 'vector', 24_610, 25_165_824, null, 'Rebuilt from documents and memories. Not replicated.'),
+    holding('index', 'Search index', 'vector', 24_610, 25_165_824, null, 'Rebuilt from memories. Not replicated.'),
     holding('workspaces', 'Workspaces', 'workspace', 37, 5_402_198_016, RUNTIME, 'This node only. Removing one ends resuming, exporting and restoring.'),
     holding('harness', 'Harness state', 'session', 211, 1_133_510_656, RUNTIME, 'This node only. Removing one ends resuming the session.'),
     holding('stash', 'Artefact stash', 'repository', 3, 412_090_368, null, 'This node only, for sessions alone. Each repository keeps up to 1 GB; past that the least recently used entries are evicted, and a session rebuilds what it misses.'),
@@ -786,7 +786,7 @@ const BASE = {
     channel: decodeURIComponent(req.path.split('/')[3]),
     plugins: [
       { name: 'hours', title: 'Hours', installed: true, replica: true, owner: PEER, owner_since_ms: Date.now() - 86400000, copy: { sha256: 'ab'.repeat(32), version: '0.4.0', schema: 2, taken_ms: Date.now() - 20000, received_ms: Date.now() - 18000, from: PEER } },
-      { name: 'documents', title: 'Documents', installed: true, replica: true, owner: null, owner_since_ms: null },
+      { name: 'hoja', title: 'Hoja', installed: true, replica: true, owner: null, owner_since_ms: null },
       { name: 'notes', title: 'Notes', installed: true, replica: true, owner: SELF, owner_since_ms: Date.now() - 3 * 86400000, sent: { sha256: 'cd'.repeat(32), taken_ms: Date.now() - 60000, pieces: 1 }, moving: { from: SELF, to: PEER, started_ms: Date.now() - 30000 } },
       { name: 'sql-review', title: 'SQL review', installed: true, replica: false, owner: null, owner_since_ms: null },
     ],
@@ -1933,7 +1933,7 @@ export default [
   // --- System and Access (Maintenance was split between them) -----------------
   // The ids keep their old `maintenance` names so the audit history lines up.
   S('maintenance', '/settings#nodes', 'System: configuration, boundary, service, harnesses, storage, data', {
-    note: 'Two harnesses (native image stale), service capabilities, the Restart card, runtime storage and the data inventory. The session transfer inbox is on Sessions now (docs-transfer-inbox).',
+    note: 'Two harnesses (native image stale), service capabilities, the Restart card, runtime storage and the data inventory. The session transfer inbox is on Sessions now (transfer-inbox).',
   }),
   S('maintenance-machine-room', '/settings#nodes', "System: a Podman node's sessions and checks against their limits", {
     note: 'A rechecked Podman runtime is not measured for memory (#1581): it shows sessions and checks running against max_sessions and max_checks, the checks at their limit.',

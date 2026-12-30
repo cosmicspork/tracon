@@ -1545,6 +1545,41 @@ mod tests {
         assert_eq!(errors[0].key, "placement.repo.client");
     }
 
+    /// What configured the node's own documents, and the preview's old names,
+    /// are not keys an edit may set; one that removes them clears them out.
+    #[test]
+    fn an_edit_setting_a_retired_docs_key_is_refused_and_removing_it_is_not() {
+        let s = |v: &str| toml::Value::String(v.into());
+        for (key, value) in [
+            ("docs.export_dir", s("~/notes")),
+            ("docs.export_channel", s("personal")),
+            ("docs.export_every_secs", toml::Value::Integer(60)),
+            ("docs.preview_listen", s("127.0.0.1:7499")),
+            ("docs.preview_url", s("https://preview.example")),
+            ("docs.kind[0].label", s("Runbook")),
+        ] {
+            let errors = check_named(&[op_set(key, value)], Editor::Local);
+            assert_eq!(errors.len(), 1, "{key}");
+            assert!(
+                errors[0].message.contains("not a node.toml key"),
+                "{key}: {}",
+                errors[0].message
+            );
+            assert!(
+                check_named(&[Op::remove(KeyPath::parse(key).unwrap())], Editor::Local).is_empty(),
+                "{key}"
+            );
+        }
+        let entry: toml::Table = toml::from_str("prefix = \"runbook\"").unwrap();
+        let errors = check_named(
+            &[Op::append(KeyPath::keys(&["docs", "kind"]), entry)],
+            Editor::Local,
+        );
+        assert_eq!(errors[0].key, "docs.kind.prefix");
+        let listen = op_set("preview.listen", s("127.0.0.1:7499"));
+        assert!(check_named(&[listen], Editor::Local).is_empty());
+    }
+
     /// The SPA's screenshots and UI audit render the settings form from
     /// `spa/fixtures/config.json`; its schema is this one, so the form they
     /// show is the form a node serves. `TRACON_WRITE_FIXTURES=1` rewrites it.

@@ -88,7 +88,7 @@ pub struct Config {
     /// Agents off this host, through agentgateway (`crate::remote`): off
     /// unless enabled.
     pub remote: Remote,
-    pub docs: Docs,
+    pub preview: Preview,
     /// The runtime-storage sweep on a timer: off unless set.
     pub gc: Gc,
     pub work: Work,
@@ -416,7 +416,7 @@ fn node_ports(config: &Config) -> Vec<(&'static str, u16)> {
         ("gateway.proxy_port", gateway.proxy_port),
         ("gateway.qa_proxy_port", gateway.qa_proxy_port),
         ("gateway.egress_port", gateway.egress_port),
-        ("docs.preview_listen", config.docs.preview_listen.port()),
+        ("preview.listen", config.preview.listen.port()),
     ];
     if let HarnessListen::Tcp(addr) = &gateway.harness_listen {
         taken.push(("gateway.harness_listen", addr.port()));
@@ -455,6 +455,19 @@ fn retired_relay_keys(text: &str) -> Vec<String> {
         .into_iter()
         .filter(|key| value.get("mesh").and_then(|mesh| mesh.get(*key)).is_some())
         .map(|key| format!("mesh.{key}"))
+        .collect()
+}
+
+/// The `[docs]` keys `text` still sets that configured the node's own
+/// documents, as `table.key`: the node keeps none now.
+fn retired_docs_keys(text: &str) -> Vec<String> {
+    let Ok(value) = toml::from_str::<toml::Value>(text) else {
+        return Vec::new();
+    };
+    ["export_dir", "export_channel", "export_every_secs", "kind"]
+        .into_iter()
+        .filter(|key| value.get("docs").and_then(|docs| docs.get(*key)).is_some())
+        .map(|key| format!("docs.{key}"))
         .collect()
 }
 
@@ -1392,28 +1405,15 @@ pub fn safe_relative_path(value: &str) -> bool {
             .all(|part| !part.is_empty() && part != "." && part != ".." && !part.contains('\0'))
 }
 
-/// The corpus written back out as files, on a timer, so a directory kept under
-/// version control, or read by other tools, follows the documents.
+/// `[preview]`: the listener that serves an HTML page a session showed, on
+/// an origin of its own.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Docs {
-    /// Where to write; unset is off. A leading `~` is the operator's home.
-    pub export_dir: Option<PathBuf>,
-    /// Whose documents. Empty: `[session] default_channel`.
-    pub export_channel: String,
-    /// How often, in seconds (at least 60). The first export is at startup.
-    pub export_every_secs: u64,
+pub struct Preview {
     /// Dedicated bind address for untrusted HTML preview resources.
-    pub preview_listen: SocketAddr,
+    pub listen: SocketAddr,
     /// Public HTTP(S) origin for the dedicated preview listener.
-    pub preview_url: Option<String>,
-    /// The document kinds a slug's prefix files a document under
-    /// (`[[docs.kind]]`), beside the reserved ones the node's own behaviour
-    /// hangs on (`mcp::docs::RESERVED`). Written out, the list replaces the
-    /// default one whole. Read at the moment a document is classified, so a
-    /// kind added, renamed or removed applies to every document already
-    /// there: a removed kind's documents read as `other`.
-    pub kind: Vec<DocKind>,
+    pub url: Option<String>,
 }
 
 /// `[gc]`: what `tracon gc --apply` does, on a timer the operator sets
@@ -1437,118 +1437,57 @@ pub struct Gc {
     pub builder: bool,
 }
 
-/// One operator-configured document kind.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DocKind {
-    /// The slug prefix: `runbook` files `runbook-deploy`, and `runbook`
-    /// itself, under this kind. Lowercase letters and digits.
-    pub prefix: String,
-    /// What the Documents screen calls it.
-    #[serde(default)]
-    pub label: String,
-    /// What it is for, in the words `doc_write` offers an agent.
-    #[serde(default)]
-    pub description: String,
-    /// A working note: what a policy rule's `slug_working_note = true`
-    /// matches, so the shipped bundle writes these unattended.
-    #[serde(default)]
-    pub working_note: bool,
-}
-
-impl DocKind {
-    fn new(prefix: &str, label: &str, description: &str, working_note: bool) -> Self {
-        Self {
-            prefix: prefix.into(),
-            label: label.into(),
-            description: description.into(),
-            working_note,
-        }
-    }
-}
-
-/// The kinds a node has before its operator configures any: the list it
-/// always had, less the reserved ones.
-pub fn default_doc_kinds() -> Vec<DocKind> {
-    vec![
-        DocKind::new(
-            "guide",
-            "Guide",
-            "how something is done here, for whoever does it next",
-            false,
-        ),
-        DocKind::new("ref", "Reference", "facts to look up", false),
-        DocKind::new(
-            "architecture",
-            "Architecture",
-            "how a system is put together, and why",
-            false,
-        ),
-        DocKind::new(
-            "proposal",
-            "Proposal",
-            "a change put to the operator to decide",
-            false,
-        ),
-        DocKind::new(
-            "repo",
-            "Repository",
-            "working notes on one repository",
-            true,
-        ),
-        DocKind::new("note", "Note", "working notes", true),
-        DocKind::new("meeting", "Meeting", "notes from a meeting", true),
-        DocKind::new("inbox", "Inbox", "something to look at later", true),
-    ]
-}
-
-/// Refuse a kind the node could not classify by: a prefix that is not one
-/// word of lowercase letters and digits, that is a reserved kind or `other`,
-/// or that another entry already has.
-pub fn validate_doc_kinds(kinds: &[DocKind]) -> Result<(), String> {
-    let mut seen = std::collections::BTreeSet::new();
-    for kind in kinds {
-        let prefix = kind.prefix.as_str();
-        if prefix.is_empty()
-            || !prefix
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-        {
-            return Err(format!(
-                "docs.kind: prefix {prefix:?} is not lowercase letters and digits"
-            ));
-        }
-        if crate::mcp::docs::reserved(prefix).is_some() || prefix == crate::mcp::docs::OTHER {
-            return Err(format!(
-                "docs.kind: {prefix:?} is a kind the node reserves; it cannot be configured"
-            ));
-        }
-        if !seen.insert(prefix) {
-            return Err(format!("docs.kind: prefix {prefix:?} is given twice"));
-        }
-    }
-    Ok(())
-}
-
-impl Default for Docs {
+impl Default for Preview {
     fn default() -> Self {
         Self {
-            export_dir: None,
-            export_channel: String::new(),
-            export_every_secs: 1800,
-            preview_listen: "127.0.0.1:7422".parse().expect("valid preview address"),
-            preview_url: None,
-            kind: default_doc_kinds(),
+            listen: "127.0.0.1:7422".parse().expect("valid preview address"),
+            url: None,
         }
     }
 }
 
-impl Docs {
-    pub fn preview_origin(&self) -> Result<String, String> {
-        let Some(configured) = self.preview_url.as_deref() else {
-            return Ok(format!("http://127.0.0.1:{}", self.preview_listen.port()));
+impl Preview {
+    /// Read `[docs] preview_listen` and `preview_url`, what `listen` and
+    /// `url` were called while the node kept documents, from `text`: each as
+    /// the key that replaced it, unless the file names that one too. What to
+    /// warn about, one line for each old name the file still has.
+    fn lift_renamed(&mut self, text: &str) -> Result<Vec<String>, String> {
+        let Ok(value) = toml::from_str::<toml::Value>(text) else {
+            return Ok(Vec::new());
+        };
+        let set = |table: &str, key: &str| value.get(table).and_then(|t| t.get(key)).cloned();
+        let mut said = Vec::new();
+        for (old, new) in [("preview_listen", "listen"), ("preview_url", "url")] {
+            let Some(was) = set("docs", old) else {
+                continue;
+            };
+            if set("preview", new).is_some() {
+                said.push(format!(
+                    "docs.{old} is ignored: preview.{new}, which replaced it, is set too; the \
+                     docs.{old} line can go"
+                ));
+                continue;
+            }
+            let unread = |error: toml::de::Error| format!("docs.{old}: {error}");
+            match new {
+                "listen" => self.listen = was.try_into().map_err(unread)?,
+                _ => self.url = Some(was.try_into().map_err(unread)?),
+            }
+            said.push(format!(
+                "docs.{old} is now preview.{new}; it is still read under the old name, and the \
+                 line should be moved"
+            ));
+        }
+        Ok(said)
+    }
+
+    /// The origin pages are served from.
+    pub fn origin(&self) -> Result<String, String> {
+        let Some(configured) = self.url.as_deref() else {
+            return Ok(format!("http://127.0.0.1:{}", self.listen.port()));
         };
         let url = url::Url::parse(configured)
-            .map_err(|error| format!("docs.preview_url is not a valid URL: {error}"))?;
+            .map_err(|error| format!("preview.url is not a valid URL: {error}"))?;
         if !matches!(url.scheme(), "http" | "https")
             || url.host_str().is_none()
             || !url.username().is_empty()
@@ -1558,7 +1497,7 @@ impl Docs {
             || url.fragment().is_some()
         {
             return Err(
-                "docs.preview_url must be an HTTP(S) origin without credentials, path, query, or fragment"
+                "preview.url must be an HTTP(S) origin without credentials, path, query, or fragment"
                     .into(),
             );
         }
@@ -3731,7 +3670,7 @@ impl Default for Config {
             embed: Embed::default(),
             external: External::default(),
             remote: Remote::default(),
-            docs: Docs::default(),
+            preview: Preview::default(),
             gc: Gc::default(),
             work: Work::default(),
             upstreams: Upstreams::default(),
@@ -4178,6 +4117,13 @@ impl Config {
         for warning in config.external.lift_renamed(text) {
             tracing::warn!("{}: {warning}", path.display());
         }
+        for warning in config
+            .preview
+            .lift_renamed(text)
+            .map_err(|error| format!("{}: {error}", path.display()))?
+        {
+            tracing::warn!("{}: {warning}", path.display());
+        }
         config.retired = RetiredNames::from_text(text);
         for key in retired_boundary_keys(text) {
             tracing::warn!(
@@ -4216,6 +4162,13 @@ impl Config {
                 path.display()
             );
         }
+        for key in retired_docs_keys(text) {
+            tracing::warn!(
+                "{}: {key} configured the node's own documents, which moved to share; it is \
+                 ignored, and can go",
+                path.display()
+            );
+        }
         if let Some(section) = retired_qa_section(text) {
             tracing::warn!(
                 "{}: [qa] is ignored; candidate QA deploys, browser runs and prototype builds were removed ({section})",
@@ -4235,8 +4188,8 @@ impl Config {
             }
         }
         config
-            .docs
-            .preview_origin()
+            .preview
+            .origin()
             .map_err(|error| format!("{}: {error}", path.display()))?;
         config
             .auth
@@ -4258,8 +4211,6 @@ impl Config {
         validate_provider_clis(&config.provider_cli)
             .map_err(|error| format!("{}: {error}", path.display()))?;
         validate_plugins(&config.plugins, &config.plugin)
-            .map_err(|error| format!("{}: {error}", path.display()))?;
-        validate_doc_kinds(&config.docs.kind)
             .map_err(|error| format!("{}: {error}", path.display()))?;
         validate_metrics(&config).map_err(|error| format!("{}: {error}", path.display()))?;
         validate_remote(&mut config).map_err(|error| format!("{}: {error}", path.display()))?;
@@ -4511,7 +4462,7 @@ mod tests {
         for (port, owner) in [
             (7420, "operator"),
             (7421, "forward_port"),
-            (7422, "preview_listen"),
+            (7422, "preview.listen"),
             (7424, "egress_port"),
             (8888, "proxy_port"),
             (8890, "qa_proxy_port"),
@@ -6326,45 +6277,88 @@ models = []
         }
     }
 
+    /// What configured the node's own documents loads whatever it holds,
+    /// changes nothing, and is named.
     #[test]
-    fn a_kind_the_node_reserves_or_already_has_is_refused() {
-        let load = |kinds: &str| Config::from_toml(kinds, Path::new("node.toml"));
-        let cfg = load("").unwrap();
-        assert_eq!(cfg.docs.kind, default_doc_kinds());
-        let cfg =
-            load("[[docs.kind]]\nprefix = \"runbook\"\nlabel = \"Runbook\"\nworking_note = true\n")
-                .unwrap();
+    fn the_retired_document_keys_still_load_and_are_named() {
+        let text = "[docs]\nexport_dir = \"~/notes\"\nexport_channel = \"personal\"\n\
+                    export_every_secs = 60\n\n[[docs.kind]]\nprefix = \"Not a word\"\n";
+        let whole = |text: &str| {
+            toml::Value::try_from(Config::from_toml(text, Path::new("node.toml")).unwrap()).unwrap()
+        };
+        assert_eq!(whole(text), whole(""));
         assert_eq!(
-            cfg.docs.kind.len(),
-            1,
-            "written out, the list replaces the default"
+            retired_docs_keys(text),
+            [
+                "docs.export_dir",
+                "docs.export_channel",
+                "docs.export_every_secs",
+                "docs.kind"
+            ]
         );
-        assert!(cfg.docs.kind[0].working_note);
-        for refused in ["shown", "plan", "other", "run-book", "Runbook", ""] {
-            let text = format!("[[docs.kind]]\nprefix = {refused:?}\n");
-            assert!(load(&text).is_err(), "{refused:?}");
+        assert!(retired_docs_keys("[docs]\npreview_listen = \"127.0.0.1:7499\"\n").is_empty());
+    }
+
+    /// `[docs] preview_listen` and `preview_url` are read as `[preview]
+    /// listen` and `url`, with a warning; the new name wins where both are
+    /// set, and a value that cannot be read is refused under either.
+    #[test]
+    fn the_previews_old_names_are_still_read_and_the_new_ones_win() {
+        let load = |text: &str| Config::from_toml(text, Path::new("node.toml"));
+        let old = "[docs]\npreview_listen = \"127.0.0.1:7499\"\n\
+                   preview_url = \"https://preview.example\"\n";
+        let preview = load(old).unwrap().preview;
+        assert_eq!(preview.listen, "127.0.0.1:7499".parse().unwrap());
+        assert_eq!(preview.url.as_deref(), Some("https://preview.example"));
+        let said = Preview::default().lift_renamed(old).unwrap();
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert!(
+            said[0].contains("docs.preview_listen is now preview.listen"),
+            "{said:?}"
+        );
+        assert!(
+            said[1].contains("docs.preview_url is now preview.url"),
+            "{said:?}"
+        );
+
+        let both = format!("{old}\n[preview]\nlisten = \"127.0.0.1:7498\"\n");
+        let preview = load(&both).unwrap().preview;
+        assert_eq!(preview.listen, "127.0.0.1:7498".parse().unwrap());
+        assert_eq!(preview.url.as_deref(), Some("https://preview.example"));
+        let said = Preview::default().lift_renamed(&both).unwrap();
+        assert!(
+            said[0].contains("docs.preview_listen is ignored"),
+            "{said:?}"
+        );
+
+        assert!(Preview::default()
+            .lift_renamed("[preview]\nlisten = \"127.0.0.1:7498\"\n")
+            .unwrap()
+            .is_empty());
+        for bad in [
+            "[docs]\npreview_listen = \"nowhere\"\n",
+            "[docs]\npreview_url = 3\n",
+            "[docs]\npreview_url = \"https://preview.example/path\"\n",
+        ] {
+            let error = load(bad).unwrap_err();
+            assert!(error.contains("preview"), "{error}");
         }
-        let twice = "[[docs.kind]]\nprefix = \"note\"\n[[docs.kind]]\nprefix = \"note\"\n";
-        assert!(load(twice).unwrap_err().contains("twice"));
     }
 
     #[test]
     fn preview_origin_is_separate_and_origin_only() {
-        let mut docs = Docs::default();
-        assert_eq!(docs.preview_origin().unwrap(), "http://127.0.0.1:7422");
-        docs.preview_url = Some("https://preview.example:8443".into());
-        assert_eq!(
-            docs.preview_origin().unwrap(),
-            "https://preview.example:8443"
-        );
+        let mut preview = Preview::default();
+        assert_eq!(preview.origin().unwrap(), "http://127.0.0.1:7422");
+        preview.url = Some("https://preview.example:8443".into());
+        assert_eq!(preview.origin().unwrap(), "https://preview.example:8443");
         for invalid in [
             "ftp://preview.example",
             "https://preview.example/path",
             "https://user@preview.example",
             "https://preview.example?x=1",
         ] {
-            docs.preview_url = Some(invalid.into());
-            assert!(docs.preview_origin().is_err(), "{invalid}");
+            preview.url = Some(invalid.into());
+            assert!(preview.origin().is_err(), "{invalid}");
         }
     }
 

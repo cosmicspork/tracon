@@ -60,7 +60,7 @@ export interface AdminMember {
   self: boolean
   reachable: boolean
   last_seen_ms: number | null
-  /** The channels it holds: their credentials, repositories, documents and sessions. */
+  /** The channels it holds: their credentials, repositories and sessions. */
   channels: string[]
   /** Channels other members hold that it shows the cards of without holding them. */
   shows?: string[]

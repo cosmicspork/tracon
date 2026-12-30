@@ -7,7 +7,6 @@
   // quiet is a dashed row. lib/timeline.ts decides what goes where.
   import { SectionHeader, Segmented } from '@tracon/ui/svelte'
   import Name from './Name.svelte'
-  import PlanLink from './PlanLink.svelte'
   import SavedContext from './SavedContext.svelte'
   import {
     eventLine,
@@ -468,7 +467,7 @@
           {shownEventLine(p)}
         {:else if e.kind === 'plan_artifact'}
           <span class="ink">plan written</span> <span class="op">·</span>
-          {#if p.slug}<PlanLink channel={String(p.channel ?? '')} slug={String(p.slug)} /> <span class="op">·</span>{' '}{/if}ends the phase
+          {#if p.slug}<span title="the document an older release wrote the plan as">{p.slug}</span> <span class="op">·</span>{' '}{/if}ends the phase
         {:else if e.kind === 'work_closed'}
           work closed{p.summary ? ` · ${p.summary}` : ''}
         {:else if e.kind === 'forge_follow'}

@@ -14,7 +14,7 @@ use std::sync::OnceLock;
 use serde::Serialize;
 use serde_json::Value;
 
-use super::{docs, github, gitlab, issues, memory, review, work};
+use super::{github, gitlab, issues, memory, review, work};
 
 /// Arguments that name the issue, project, repository or change a call acts
 /// on, for every tool. Changing one is a different call, which the agent
@@ -43,8 +43,7 @@ impl std::fmt::Display for FieldError {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Presentation {
     /// `markdown` or `source`: how the page shows the prose fields. `source`
-    /// is shown as text and never rendered — what an HTML `doc_write`
-    /// carries, which runs only in the preview origin's sandbox.
+    /// is shown as text and never rendered: a page's HTML, a file's content.
     pub format: &'static str,
     /// The format the prose fields are written in when it is one a plugin
     /// owns, not the node (`jira_wiki`): the page renders them through the
@@ -97,33 +96,6 @@ const PRESENTATIONS: &[(&str, &str, &[&str], &[&str])] = &[
     (github::PR_REPLY, "markdown", &["body"], &["thread_id"]),
     (gitlab::MR_COMMENT, "markdown", &["body"], &[]),
     (gitlab::MR_REPLY, "markdown", &["body"], &["discussion_id"]),
-    // The format is what the body is: Markdown edited into HTML, or back, is
-    // a different call.
-    (
-        docs::DOC_WRITE,
-        "markdown",
-        &["body"],
-        &["slug", "if_hash", "format"],
-    ),
-    // The page shows the diff the edits make; which document, and which
-    // version of it they apply to, is the call. The diff is the node's, made
-    // from the edits as asked, so the edits are locked too: an operator's
-    // change to them would run edits the page never showed.
-    (
-        docs::DOC_EDIT,
-        "markdown",
-        &[],
-        &["slug", "if_hash", "edits"],
-    ),
-    (docs::DOC_DELETE, "markdown", &[], &["slug", "if_hash"]),
-    // Which document, which version of it, and which way: archive or
-    // restore is the call, not a detail the operator edits.
-    (
-        docs::DOC_ARCHIVE,
-        "markdown",
-        &[],
-        &["slug", "if_hash", "archived"],
-    ),
     (memory::RETAIN, "markdown", &["body"], &["kind"]),
     // Which memory is the call; the operator rewrites its body, not its target.
     (memory::AMEND, "markdown", &["body"], &["id"]),
@@ -288,18 +260,6 @@ pub fn plugin_presentation(tool: &str, schema: &Value) -> Option<Presentation> {
     })
 }
 
-/// [`presentation`] for one held call: an HTML `doc_write` body is shown as
-/// source. It is a page meant only for the preview origin's sandbox, so the
-/// operator's origin never renders it, as Markdown or otherwise.
-pub fn presentation_for(tool: &str, args: &Value) -> Presentation {
-    let mut shown = presentation(tool);
-    if tool == docs::DOC_WRITE && docs::Format::of_args(args).is_ok_and(|f| f == docs::Format::Html)
-    {
-        shown.format = "source";
-    }
-    shown
-}
-
 /// The input schema of a tool by name.
 pub fn input_schema(tool: &str) -> Option<&'static Value> {
     registry().get(tool)
@@ -318,9 +278,6 @@ fn registry() -> &'static HashMap<String, Value> {
             github::definitions(),
             gitlab::definitions(),
             issues::definitions(),
-            // Edits are checked against the default kinds: no asked
-            // document call takes a kind.
-            docs::definitions(&crate::config::default_doc_kinds()),
             memory::definitions(),
             super::operator::definitions(),
             super::egress::definitions(),
@@ -546,12 +503,7 @@ mod tests {
 
     #[test]
     fn every_prose_tool_has_a_schema_without_its_credential() {
-        for tool in [
-            "pr_comment",
-            "github_issue_comment",
-            "mr_comment",
-            "doc_write",
-        ] {
+        for tool in ["pr_comment", "github_issue_comment", "mr_comment"] {
             assert!(input_schema(tool).is_some(), "{tool}");
         }
         for tool in ["retain", "submit_report"] {
@@ -578,20 +530,10 @@ mod tests {
         assert_eq!(presentation("issue_comment").format, "markdown");
         assert_eq!(presentation("mr_comment").plugin_format, None);
         assert_eq!(presentation("mr_comment").format, "markdown");
-        let doc = presentation("doc_write");
-        assert_eq!(doc.prose_fields, ["body"]);
-        assert!(doc.locked_fields.contains(&"slug".into()));
-        assert!(doc.locked_fields.contains(&"key".into()));
-        assert!(doc.locked_fields.contains(&"format".into()));
-        assert!(presentation("doc_delete")
-            .locked_fields
-            .contains(&"slug".into()));
-        assert!(presentation("doc_archive")
-            .locked_fields
-            .contains(&"archived".into()));
-        assert!(presentation("doc_edit")
-            .locked_fields
-            .contains(&"edits".into()));
+        let memory = presentation("memory_amend");
+        assert_eq!(memory.prose_fields, ["body"]);
+        assert!(memory.locked_fields.contains(&"id".into()));
+        assert!(memory.locked_fields.contains(&"key".into()));
         // A held service start has its schema with no catalogue to hand,
         // and the service it starts is what the call acts on.
         let service = input_schema("service_start").unwrap();
@@ -660,27 +602,6 @@ mod tests {
     }
 
     #[test]
-    fn an_html_doc_write_body_is_shown_as_source_and_its_format_is_locked() {
-        let html = json!({ "slug": "ref-page", "body": "<script>x</script>", "format": "html" });
-        assert_eq!(presentation_for("doc_write", &html).format, "source");
-        let markdown = json!({ "slug": "ref-page", "body": "# Page" });
-        assert_eq!(presentation_for("doc_write", &markdown).format, "markdown");
-        assert_eq!(
-            presentation_for(
-                "doc_write",
-                &json!({ "slug": "ref-page", "format": "markdown" })
-            )
-            .format,
-            "markdown"
-        );
-        let to_html = json!({ "slug": "ref-page", "body": "# Page", "format": "html" });
-        assert_eq!(
-            check_edit("doc_write", &markdown, &to_html)[0].field,
-            "format"
-        );
-    }
-
-    #[test]
     fn the_subset_in_use_is_checked_with_a_path_to_each_fault() {
         let schema = json!({ "type": "object", "properties": {
             "issues": { "type": "array", "items": { "type": "object", "properties": {
@@ -707,9 +628,9 @@ mod tests {
                 "issues[0].priority"
             ]
         );
-        let schema = input_schema("doc_search").unwrap();
-        let errors = validate(schema, &json!({ "query": "q", "kind": "nope" }));
-        assert_eq!(errors[0].field, "kind");
+        let schema = input_schema("recall").unwrap();
+        let errors = validate(schema, &json!({ "query": "q", "kinds": ["nope"] }));
+        assert_eq!(errors[0].field, "kinds[0]");
         assert!(
             errors[0].message.contains("one of"),
             "{}",

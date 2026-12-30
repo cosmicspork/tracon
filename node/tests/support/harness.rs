@@ -99,3 +99,22 @@ pub async fn harness_as(
         bus,
     }
 }
+
+/// Leave `retain` to the operator, as any tool no rule names is: a call that
+/// is asked, needs nothing set up, and whose effect is one memory.
+pub fn ask_about_retain(h: &Harness) {
+    for rule in h.tools.policy.write().rules.iter_mut() {
+        rule.matches.retain(|name| name != "retain");
+    }
+}
+
+/// What `retain` takes to keep `body`.
+pub fn fact(body: &str) -> serde_json::Value {
+    serde_json::json!({ "kind": "fact", "scope": "global", "body": body })
+}
+
+/// How many memories `retain` left on `channel` saying `body`.
+pub fn retained(h: &Harness, channel: &str, body: &str) -> usize {
+    let memories = h.store.memory_list(channel, None, 100).unwrap();
+    memories.iter().filter(|m| m.body == body).count()
+}

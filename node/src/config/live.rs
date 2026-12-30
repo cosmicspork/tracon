@@ -415,7 +415,7 @@ mod tests {
              [gateway]\nharness_listen = \"0.0.0.0:7421\"\nallow_hosts = [\"example.com\"]\n\
              [session]\nworktree_root = \"/state/work\"\n\
              [auth]\npublic_origin = \"https://tracon.example.com\"\n\
-             [docs]\nexport_dir = \"/state/docs\"\n\
+             [preview]\nurl = \"https://preview.example.com\"\n\
              [embed]\nenabled = true\n\
              [mesh]\nhub_url = \"https://hub.example.com\"\n\
              [[service]]\nname = \"pg\"\nbundle = \"/srv/pg/amd64\"\nport = 5432\n\

@@ -333,7 +333,7 @@ async fn a_registered_servers_tools_are_listed_under_its_name_and_deferred() {
     let search = named("fake__issues_search").unwrap();
     assert_eq!(search["inputSchema"]["type"], "object");
     // The node's own tools are still there, and the core ones still loaded.
-    assert!(named("doc_read").is_some());
+    assert!(named("recall").is_some());
     assert!(named("submit_review").unwrap()["_meta"]["anthropic/alwaysLoad"] == true);
 
     // A channel the server does not serve is offered none of it.
@@ -544,7 +544,7 @@ async fn a_server_that_is_down_is_reported_and_never_asked_about() {
         .iter()
         .all(|t| !t["name"].as_str().unwrap().starts_with("gone__")));
     // The node's own tools are unaffected.
-    assert!(tools.iter().any(|t| t["name"] == "doc_read"));
+    assert!(tools.iter().any(|t| t["name"] == "recall"));
 
     let out = rig
         .call("gone__create_issue", json!({ "title": "x" }))

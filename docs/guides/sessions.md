@@ -467,7 +467,7 @@ replaces it — or over the API with `PUT /api/manifest/text` (`kind =
 "instruction"`). They reach every session launched on that channel from the next
 launch onward; a running session keeps the manifest revision it staged.
 
-Documents you pin to a channel follow as **Pinned documents**, in full. Under **Known**
+Under **Known**
 come your directives, in full, then an index of every other memory the session can
 recall: facts and promoted lessons for its own project and for the whole channel, one
 line each with its id, cut at 160 characters. `recall` returns one whole. Every session
@@ -1576,7 +1576,7 @@ A review session never decides. It ends by giving one `review_verdict`, approve 
 request changes with a summary and findings, and what it rests on (`ran_checks`,
 `cited_evidence` or `diff_only`), which is shown on the review card;
 only your decision publishes or sends the work back. Its tools read and run, never
-publish: `recall`, `doc_read`, `doc_search`, `work_list`, `work_show`,
+publish: `recall`, `work_list`, `work_show`,
 `service_start`, `service_status`, `show_work`, `stash_get`, `stash_put`, and
 `review_verdict`. Where the
 change it reviews is already open on the forge, it can also turn that change

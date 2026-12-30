@@ -646,7 +646,10 @@ async fn a_tool_the_channel_is_not_offered_is_refused_before_anything_is_asked()
 
     // A tool it is offered that no rule names is still asked.
     let out = rig
-        .tool("doc_write", json!({ "slug": "notes", "body": "hello" }))
+        .tool(
+            "retain",
+            json!({ "kind": "fact", "scope": "global", "body": "hello" }),
+        )
         .await;
     assert_eq!(out["isError"], false, "{out}");
     let held: Value = serde_json::from_str(out["content"][0]["text"].as_str().unwrap()).unwrap();

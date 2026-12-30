@@ -4208,61 +4208,13 @@
     },
     {
       "admin": true,
-      "apply": "live",
-      "editable": true,
-      "editable_at_node": true,
-      "editable_by_peer": true,
-      "exec_path": false,
-      "fs_path": true,
-      "key": "docs.export_dir",
-      "path": "write_dir",
-      "secret": false,
-      "shape": {
-        "kind": "string",
-        "optional": true
-      }
-    },
-    {
-      "admin": true,
-      "apply": "live",
-      "editable": true,
-      "editable_at_node": true,
-      "editable_by_peer": true,
-      "exec_path": false,
-      "fs_path": false,
-      "key": "docs.export_channel",
-      "path": null,
-      "secret": false,
-      "shape": {
-        "kind": "string",
-        "optional": false
-      }
-    },
-    {
-      "admin": true,
-      "apply": "live",
-      "editable": true,
-      "editable_at_node": true,
-      "editable_by_peer": true,
-      "exec_path": false,
-      "fs_path": false,
-      "key": "docs.export_every_secs",
-      "path": null,
-      "secret": false,
-      "shape": {
-        "kind": "integer",
-        "optional": false
-      }
-    },
-    {
-      "admin": true,
       "apply": "restart",
       "editable": true,
       "editable_at_node": true,
       "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
-      "key": "docs.preview_listen",
+      "key": "preview.listen",
       "path": null,
       "secret": false,
       "shape": {
@@ -4278,7 +4230,7 @@
       "editable_by_peer": true,
       "exec_path": false,
       "fs_path": false,
-      "key": "docs.preview_url",
+      "key": "preview.url",
       "path": null,
       "secret": false,
       "shape": {
@@ -4343,74 +4295,6 @@
       "exec_path": false,
       "fs_path": false,
       "key": "gc.builder",
-      "path": null,
-      "secret": false,
-      "shape": {
-        "kind": "bool",
-        "optional": false
-      }
-    },
-    {
-      "admin": true,
-      "apply": "live",
-      "array": "docs.kind",
-      "editable": true,
-      "editable_at_node": true,
-      "editable_by_peer": true,
-      "exec_path": false,
-      "fs_path": false,
-      "key": "docs.kind.prefix",
-      "path": null,
-      "secret": false,
-      "shape": {
-        "kind": "string",
-        "optional": false
-      }
-    },
-    {
-      "admin": true,
-      "apply": "live",
-      "array": "docs.kind",
-      "editable": true,
-      "editable_at_node": true,
-      "editable_by_peer": true,
-      "exec_path": false,
-      "fs_path": false,
-      "key": "docs.kind.label",
-      "path": null,
-      "secret": false,
-      "shape": {
-        "kind": "string",
-        "optional": false
-      }
-    },
-    {
-      "admin": true,
-      "apply": "live",
-      "array": "docs.kind",
-      "editable": true,
-      "editable_at_node": true,
-      "editable_by_peer": true,
-      "exec_path": false,
-      "fs_path": false,
-      "key": "docs.kind.description",
-      "path": null,
-      "secret": false,
-      "shape": {
-        "kind": "string",
-        "optional": false
-      }
-    },
-    {
-      "admin": true,
-      "apply": "live",
-      "array": "docs.kind",
-      "editable": true,
-      "editable_at_node": true,
-      "editable_by_peer": true,
-      "exec_path": false,
-      "fs_path": false,
-      "key": "docs.kind.working_note",
       "path": null,
       "secret": false,
       "shape": {

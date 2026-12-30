@@ -1,4 +1,6 @@
 <script lang="ts">
+  // One piece of shown work (`show_work`) filling the window, on the isolated
+  // preview origin like the ones opened in place (ShownWork).
   import { api } from '../lib/api'
 
   let { channel, slug }: { channel: string; slug: string } = $props()
@@ -11,7 +13,7 @@
     previewUrl = null
     error = null
     api
-      .previewDoc(channel, slug)
+      .previewShown(channel, slug)
       .then((preview) => (previewUrl = preview.url))
       .catch((cause) => (error = cause instanceof Error ? cause.message : String(cause)))
   })
@@ -19,7 +21,7 @@
 
 <div class="preview-window">
   <header>
-    <a href="/docs/{channel}/{slug}">Back to document</a>
+    <a href="/">Home</a>
     <span>{slug}</span>
   </header>
   {#if error}

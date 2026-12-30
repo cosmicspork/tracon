@@ -193,7 +193,6 @@ pub fn decide(
         resource: Some(url),
         command: None,
         arguments: None,
-        doc_kinds: None,
         server_read_hint: false,
     });
     if signed.verdict == Verdict::Deny {

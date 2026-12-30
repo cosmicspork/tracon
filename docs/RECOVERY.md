@@ -39,9 +39,7 @@ podman volume export tracon-workspace-<workspace-id> -o work.tar
 The workspace id is the one the session row records, and `node.db` still has it
 with nothing running. On the Kubernetes backend the volume is a directory of that
 name on the node's state claim; on the local backend used by tests it is
-`local-runtime/tracon-workspace-<workspace-id>` under the state directory. The `[docs] export_dir` mirror, if it is configured, is
-already on disk and needs nothing running at all.
-
+`local-runtime/tracon-workspace-<workspace-id>` under the state directory.
 A workspace or harness-state volume that `tracon gc --apply` removed is gone;
 the sweep only takes those of archived or vanished sessions, so export one first
 if it may be needed. With `[gc]` set in `node.toml`, the node runs the same sweep
@@ -94,9 +92,10 @@ lands through review. `tracon external show` prints the line to register it.
 
 ## 3. Bring it back
 
-- **Documents.** `tracon doc import <dir>` reads back exactly what
-  `tracon doc export` wrote, by filename: no ids, no manifest, nothing tying
-  the files to the node that wrote them.
+- **Documents.** The node no longer keeps them. `tracon doc export <dir>` writes
+  what an older release stored as plain files, `<slug>.md` and `<slug>.html`, with
+  the archived ones under `archive/`: no ids, no manifest, nothing tying the files
+  to the node that wrote them. share's admin page imports that folder.
 - **Code.** Workspaces → import the files; the node copies them into a fresh
   runtime-owned volume (never a bind mount, Git metadata refused) and a new
   session starts on that workspace. A package exported from a session imports
@@ -390,7 +389,7 @@ on macOS both are `~/Library/Application Support/tracon/`.
 | `plugins/run/` | one record per running plugin process, so a node killed outright ends them at its next start | disposable; skip |
 | `plugins/bin/` | installed plugin builds, pinned by digest in `node.db` | derived from the releases; a lost or changed build is refused by its digest, and `tracon plugin rm` then `add` installs the latest release again, on a new card |
 | `local-runtime/`, `workspaces/`, `harness-state/`, `git-home/` | runtime volumes, snapshots, caches | derived; large; skip |
-| the vector index, inside `node.db` | semantic search | derived; `tracon doc reindex` |
+| the vector index, inside `node.db` | semantic search | derived; `tracon memory reindex` |
 
 A node killed outright (SIGKILL, the OOM killer) cannot stop its plugin processes. Each
 runs in its own process group, so it outlives the node. At its next start the node ends
@@ -510,11 +509,11 @@ wrote it; it grants nothing, and reading one changes nothing anywhere.
 ## Rebuilding the vectors
 
 The vector index is derived data. It is node-local, it never replicates, and it
-is reconstructible from the documents and memories the node holds, so it is
+is reconstructible from the memories the node holds, so it is
 never part of a backup:
 
 ```sh
-tracon doc reindex
+tracon memory reindex
 ```
 
 That drops the index and builds it again from the corpus, reporting what it

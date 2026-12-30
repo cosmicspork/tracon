@@ -2145,7 +2145,6 @@ mod tests {
                 resource: request.resource.as_deref(),
                 command: request.command.as_deref(),
                 arguments: None,
-                doc_kinds: None,
                 server_read_hint: false,
             });
             assert_eq!(decision.verdict, crate::policy::Verdict::Allow);

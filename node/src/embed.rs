@@ -1,7 +1,7 @@
 //! Building this node's vector index.
 //!
 //! The index is derived state: everything here can be thrown away and rebuilt
-//! from the corpus, and nothing here is on the write path. A document is
+//! from the memories, and nothing here is on the write path. A memory is
 //! written, committed and published first; the embedder notices afterwards.
 //! That ordering is the point — an embedding endpoint that is slow, wrong, or
 //! simply not running must cost search quality and nothing else.
@@ -406,11 +406,10 @@ impl Embedder {
         Ok((status, res.bytes().await.map_err(failed)?.to_vec()))
     }
 
-    /// Re-embed one record if what is indexed no longer matches its text, or
+    /// Re-embed one memory if what is indexed no longer matches its text, or
     /// was embedded with another model. Returns how many chunks were written.
     pub async fn index_record(
         &self,
-        table: &str,
         id: &str,
         channel: &str,
         body: &str,
@@ -422,13 +421,13 @@ impl Embedder {
         let Some(target) = target else {
             return Ok(0);
         };
-        let chunks = chunks_of(&target, table, body);
-        if self.current(&target, table, id, &chunks)? == chunks.len() && !chunks.is_empty() {
+        let chunks = chunks_of(&target, body);
+        if self.current(&target, id, &chunks)? == chunks.len() && !chunks.is_empty() {
             return Ok(0);
         }
         // A body that lost its text, or a record that was deleted, leaves
         // nothing indexed rather than a vector pointing at text that is gone.
-        self.store.vec_forget(table, id)?;
+        self.store.vec_forget(MEMORY, id)?;
         if chunks.is_empty() {
             return Ok(0);
         }
@@ -440,7 +439,7 @@ impl Embedder {
             for (within, (c, v)) in batch.iter().zip(vectors).enumerate() {
                 self.store.vec_put(
                     &Vector {
-                        source_table: table.into(),
+                        source_table: MEMORY.into(),
                         source_id: id.into(),
                         chunk_ix: (batch_ix * batch_size + within) as i64,
                         channel: channel.into(),
@@ -463,11 +462,10 @@ impl Embedder {
     fn current(
         &self,
         target: &Target,
-        table: &str,
         id: &str,
         chunks: &[chunk::Chunk],
     ) -> Result<usize, EmbedError> {
-        let have = self.store.vec_indexed(table, id)?;
+        let have = self.store.vec_indexed(MEMORY, id)?;
         if have.len() > chunks.len() {
             return Ok(0);
         }
@@ -481,7 +479,7 @@ impl Embedder {
 
     /// Every channel with something to embed, and the model it is on here.
     fn channels(&self) -> std::collections::BTreeMap<String, Result<Option<Target>, String>> {
-        let held = self.store.embedded_channels().unwrap_or_default();
+        let held = self.store.memory_channels().unwrap_or_default();
         held.into_iter()
             .map(|channel| {
                 let target = self.target(&channel);
@@ -504,11 +502,11 @@ impl Embedder {
         let Some(target) = target else {
             return Ok(out);
         };
-        for (table, id, of, body) in self.store.rows_to_embed()? {
+        for (id, of, body) in self.store.rows_to_embed()? {
             if of == channel {
-                let chunks = chunks_of(&target, &table, &body);
+                let chunks = chunks_of(&target, &body);
                 out.chunks += chunks.len();
-                out.indexed += self.current(&target, &table, &id, &chunks)?;
+                out.indexed += self.current(&target, &id, &chunks)?;
             }
         }
         out.upstream = Some(match &target.provider {
@@ -560,7 +558,7 @@ impl Embedder {
         }
         let channels = match channel {
             Some(channel) => vec![channel.to_string()],
-            None => self.store.embedded_channels().unwrap_or_default(),
+            None => self.store.memory_channels().unwrap_or_default(),
         };
         let mut out = Neighbours::default();
         // The query is embedded once for each model in use. Distances from
@@ -597,22 +595,18 @@ impl Embedder {
                     continue;
                 }
             };
-            // Each table on its own, so a channel's many document chunks do
-            // not crowd out its memories.
-            for table in ["memory", "document"] {
-                let mut near: Vec<_> = channels
-                    .iter()
-                    .flat_map(|channel| {
-                        self.store
-                            .vec_search(channel, table, &target.model, &query, limit)
-                            .unwrap_or_default()
-                    })
-                    .filter(|n| similarity(n.distance) >= target.min_similarity)
-                    .collect();
-                near.sort_by(|a, b| a.distance.total_cmp(&b.distance));
-                near.truncate(limit);
-                out.hits.extend(near);
-            }
+            let mut near: Vec<_> = channels
+                .iter()
+                .flat_map(|channel| {
+                    self.store
+                        .vec_search(channel, MEMORY, &target.model, &query, limit)
+                        .unwrap_or_default()
+                })
+                .filter(|n| similarity(n.distance) >= target.min_similarity)
+                .collect();
+            near.sort_by(|a, b| a.distance.total_cmp(&b.distance));
+            near.truncate(limit);
+            out.hits.extend(near);
         }
         out
     }
@@ -651,12 +645,11 @@ pub struct Standing {
     pub error: Option<String>,
 }
 
-fn chunks_of(target: &Target, table: &str, body: &str) -> Vec<chunk::Chunk> {
-    let cap = chunk::cap(target.context_tokens);
-    match table {
-        "document" => chunk::document(body, cap),
-        _ => chunk::memory(body, cap),
-    }
+/// The table whose rows are embedded: memories, and nothing else.
+const MEMORY: &str = "memory";
+
+fn chunks_of(target: &Target, body: &str) -> Vec<chunk::Chunk> {
+    chunk::memory(body, chunk::cap(target.context_tokens))
 }
 
 /// Cosine similarity from the index's distance, which is L2 over unit
@@ -676,7 +669,7 @@ pub struct Neighbours {
 /// What a rebuild did, for the operator who asked for it.
 #[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Rebuilt {
-    /// Corpus records walked: documents and memories.
+    /// Memories walked.
     pub records: usize,
     /// Chunks embedded and written.
     pub chunks: usize,
@@ -684,7 +677,7 @@ pub struct Rebuilt {
     pub models: Vec<(String, usize)>,
 }
 
-/// Throw the vector index away and build it again from the corpus.
+/// Throw the vector index away and build it again from the memories.
 ///
 /// This is the command behind "vectors are derived data". The background
 /// sweep only fills in what is missing or stale, which cannot help an index
@@ -710,7 +703,7 @@ pub async fn rebuild(e: &Embedder) -> Result<Rebuilt, EmbedError> {
         return Err(EmbedError::Http(none));
     }
     let mut rows = e.store.rows_to_embed()?;
-    rows.retain(|(_, _, channel, _)| matches!(channels.get(channel), Some(Ok(Some(_)))));
+    rows.retain(|(_, channel, _)| matches!(channels.get(channel), Some(Ok(Some(_)))));
     e.store.vec_drop()?;
     let mut done = Rebuilt {
         records: rows.len(),
@@ -718,11 +711,11 @@ pub async fn rebuild(e: &Embedder) -> Result<Rebuilt, EmbedError> {
     };
     // A channel that may not embed is said once the others are rebuilt.
     let mut refused: Vec<(String, EmbedError)> = Vec::new();
-    for (table, id, channel, body) in rows {
+    for (id, channel, body) in rows {
         if refused.iter().any(|(c, _)| *c == channel) {
             continue;
         }
-        match e.index_record(&table, &id, &channel, &body).await {
+        match e.index_record(&id, &channel, &body).await {
             Ok(chunks) => done.chunks += chunks,
             Err(err @ EmbedError::Refused { .. }) => refused.push((channel, err)),
             Err(err) => return Err(err),
@@ -749,8 +742,8 @@ const LOOK: Duration = Duration::from_secs(30);
 /// missing or stale. Runs at startup and again whenever replication brings
 /// something in. False when something is still to be embedded.
 async fn sweep(e: &Embedder) -> bool {
-    if let Err(err) = e.store.vec_forget_unembedded_documents() {
-        tracing::warn!(error = %err, "could not forget vectors of documents no longer embedded");
+    if let Err(err) = e.store.vec_forget_documents() {
+        tracing::warn!(error = %err, "could not forget the vectors of documents");
     }
     let mut channels = e.channels();
     for (channel, target) in &channels {
@@ -764,10 +757,10 @@ async fn sweep(e: &Embedder) -> bool {
     if channels.is_empty() {
         return true;
     }
-    let docs = match e.store.rows_to_embed() {
+    let memories = match e.store.rows_to_embed() {
         Ok(d) => d,
         Err(err) => {
-            tracing::warn!(error = %err, "could not list documents to embed");
+            tracing::warn!(error = %err, "could not list memories to embed");
             return false;
         }
     };
@@ -775,14 +768,14 @@ async fn sweep(e: &Embedder) -> bool {
     // Per channel: each may be on its own model, and one refused or out of
     // budget is no reason to leave the others unembedded.
     let mut failed: std::collections::HashMap<String, usize> = Default::default();
-    for (table, id, channel, body) in docs {
+    for (id, channel, body) in memories {
         if !channels.contains_key(&channel) {
             continue;
         }
         if failed.get(&channel).is_some_and(|n| *n > 3) {
             continue;
         }
-        match e.index_record(&table, &id, &channel, &body).await {
+        match e.index_record(&id, &channel, &body).await {
             Ok(n) => written += n,
             Err(EmbedError::Refused { channel, reason }) => {
                 tracing::warn!(channel, reason, "not embedding this channel for now");
@@ -791,7 +784,7 @@ async fn sweep(e: &Embedder) -> bool {
             Err(err) => {
                 // One bad record must not stop the sweep; the next pass tries
                 // it again, and search stays FTS-only for it meanwhile.
-                tracing::warn!(table, id, error = %err, "could not embed a record");
+                tracing::warn!(id, error = %err, "could not embed a memory");
                 let failures = failed.entry(channel).or_default();
                 *failures += 1;
                 if *failures > 3 {

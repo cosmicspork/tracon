@@ -1,7 +1,7 @@
 //! Building a vector index against a stub embedding endpoint.
 //!
 //! The stub is deterministic — it turns text into a vector by counting a few
-//! marker words — so "the nearest neighbour is the right document" is a claim
+//! marker words — so "the nearest neighbour is the right memory" is a claim
 //! about the indexing and search path rather than about a model.
 
 #[path = "support/mod.rs"]
@@ -112,18 +112,6 @@ fn config(base_url: &str) -> Arc<Config> {
     Arc::new(cfg)
 }
 
-fn doc(store: &Store, _id: &str, channel: &str, slug: &str, title: &str, body: &str) -> String {
-    match store
-        .write_document_change(
-            "n1", channel, slug, "guide", title, body, "h", None, false, slug, None, None,
-        )
-        .unwrap()
-    {
-        tracon::store::corpus::DocumentWrite::Written { row, .. } => row.id,
-        other => panic!("document write refused: {other:?}"),
-    }
-}
-
 fn memory(store: &Store, channel: &str, id: &str, body: &str) {
     memory_kind(store, channel, id, "fact", body)
 }
@@ -166,8 +154,8 @@ async fn query(e: &Embedder, text: &str) -> Result<Vec<f32>, tracon::embed::Embe
 
 async fn indexed(e: &Embedder, store: &Store) -> usize {
     let mut n = 0;
-    for (table, id, channel, body) in store.rows_to_embed().unwrap() {
-        n += e.index_record(&table, &id, &channel, &body).await.unwrap();
+    for (id, channel, body) in store.rows_to_embed().unwrap() {
+        n += e.index_record(&id, &channel, &body).await.unwrap();
     }
     n
 }
@@ -179,52 +167,27 @@ fn setup(base: &str) -> (Arc<Store>, Embedder) {
 }
 
 #[tokio::test]
-async fn a_query_finds_the_document_that_means_the_same_thing() {
+async fn a_query_finds_the_memory_that_means_the_same_thing() {
     state::isolate();
     let (_stub, base) = stub().await;
     let (store, e) = setup(&base);
-    let d1 = doc(&store, "d1", "personal", "guide-testing", "Running the suite",
-        "# Running the suite\n\nRun pest to check the whole workspace before you push anything at all.\n");
-    let d2 = doc(&store, "d2", "personal", "guide-shipping", "Shipping",
-        "# Shipping\n\nMerging to main deploys. A release goes out on every merge without further ceremony.\n");
+    memory(&store, "personal", "d1", "# Running the suite\n\nRun pest to check the whole workspace before you push anything at all.\n");
+    memory(&store, "personal", "d2", "# Shipping\n\nMerging to main deploys. A release goes out on every merge without further ceremony.\n");
     assert!(indexed(&e, &store).await >= 2);
 
-    // The query shares no words with the document, which is the whole point:
+    // The query shares no words with the memory, which is the whole point:
     // FTS could not answer this one.
     let q = query(&e, "how do I run the check suite").await.unwrap();
     let hits = store
-        .vec_search("personal", "document", "stub-embed", &q, 3)
+        .vec_search("personal", "memory", "stub-embed", &q, 3)
         .unwrap();
-    assert_eq!(hits[0].source_id, d1, "{hits:#?}");
+    assert_eq!(hits[0].source_id, "d1", "{hits:#?}");
 
     let q = query(&e, "what ships a release").await.unwrap();
     let hits = store
-        .vec_search("personal", "document", "stub-embed", &q, 3)
+        .vec_search("personal", "memory", "stub-embed", &q, 3)
         .unwrap();
-    assert_eq!(hits[0].source_id, d2, "{hits:#?}");
-}
-
-/// A hit points at a span of the body, so the interface can show the paragraph
-/// that matched rather than the top of the file.
-#[tokio::test]
-async fn a_hit_points_at_the_text_it_matched() {
-    state::isolate();
-    let (_stub, base) = stub().await;
-    let (store, e) = setup(&base);
-    let body = "# Guide\n\nSomething unrelated entirely, at some length so it stands as its own section.\n\n\
-                ## Review\n\nAn approve or a verdict on the diff is how a change lands here.\n";
-    let d1 = doc(&store, "d1", "personal", "guide-x", "Guide", body);
-    indexed(&e, &store).await;
-
-    let q = query(&e, "approve the diff").await.unwrap();
-    let hits = store
-        .vec_search("personal", "document", "stub-embed", &q, 1)
-        .unwrap();
-    let row = store.doc_by_id(&d1).unwrap().unwrap();
-    // Offsets index the text the embedder built, title included.
-    let text = tracon::store::corpus::embed_text(&row.title, &row.body);
-    let span = &text[hits[0].offset as usize..(hits[0].offset + hits[0].len) as usize];
-    assert!(span.contains("verdict"), "matched span was {span:?}");
+    assert_eq!(hits[0].source_id, "d2", "{hits:#?}");
 }
 
 /// Sweeping an unchanged corpus must cost nothing, or every replicated change
@@ -234,12 +197,10 @@ async fn nothing_is_re_embedded_when_nothing_changed() {
     state::isolate();
     let (s, base) = stub().await;
     let (store, e) = setup(&base);
-    doc(
+    memory(
         &store,
-        "d1",
         "personal",
-        "guide-a",
-        "A",
+        "d1",
         "# A\n\nTesting the suite with pest, at enough length to be its own section.\n",
     );
     assert!(indexed(&e, &store).await > 0);
@@ -258,23 +219,19 @@ async fn an_edit_re_embeds_and_leaves_no_stale_vector() {
     state::isolate();
     let (_stub, base) = stub().await;
     let (store, e) = setup(&base);
-    doc(
+    memory(
         &store,
-        "d1",
         "personal",
-        "guide-a",
-        "A",
+        "d1",
         "# A\n\nTesting the suite with pest, at enough length to be its own section.\n",
     );
     indexed(&e, &store).await;
     let before = store.vec_count().unwrap();
 
-    let d1 = doc(
+    memory(
         &store,
-        "d1",
         "personal",
-        "guide-a",
-        "A",
+        "d1",
         "# A\n\nDeploy on merge, release every time, at enough length to be its own section.\n",
     );
     assert!(indexed(&e, &store).await > 0, "an edit did not re-embed");
@@ -286,90 +243,35 @@ async fn an_edit_re_embeds_and_leaves_no_stale_vector() {
 
     let q = query(&e, "release and deploy").await.unwrap();
     let hits = store
-        .vec_search("personal", "document", "stub-embed", &q, 1)
+        .vec_search("personal", "memory", "stub-embed", &q, 1)
         .unwrap();
-    assert_eq!(hits[0].source_id, d1);
+    assert_eq!(hits[0].source_id, "d1");
 }
 
-/// A deleted document must not stay findable. The tombstone drops it from
+/// A deleted memory must not stay findable. The tombstone drops it from
 /// `rows_to_embed`, so the sweep alone is not enough — the index has to be
 /// cleared for it too.
 #[tokio::test]
-async fn deleting_a_document_removes_its_vectors() {
+async fn deleting_a_memory_removes_its_vectors() {
     state::isolate();
     let (_stub, base) = stub().await;
     let (store, e) = setup(&base);
-    let d1 = doc(
+    memory(
         &store,
-        "d1",
         "personal",
-        "guide-a",
-        "A",
+        "d1",
         "# A\n\nTesting the suite with pest, at enough length to be its own section.\n",
     );
     indexed(&e, &store).await;
     assert!(store.vec_count().unwrap() > 0);
 
-    store.vec_forget("document", &d1).unwrap();
+    store.vec_forget("memory", "d1").unwrap();
     assert_eq!(store.vec_count().unwrap(), 0);
     let q = query(&e, "testing the suite").await.unwrap();
     assert!(store
-        .vec_search("personal", "document", "stub-embed", &q, 5)
+        .vec_search("personal", "memory", "stub-embed", &q, 5)
         .unwrap()
         .is_empty());
-}
-
-/// A Markdown document that becomes HTML keeps its id, and HTML is never
-/// embedded: its old vectors must neither answer a search with text the
-/// document no longer has nor stay in the index.
-#[tokio::test]
-async fn a_document_that_becomes_html_leaves_no_stale_vector_hit() {
-    state::isolate();
-    let (_stub, base) = stub().await;
-    let (store, e) = setup(&base);
-    let d1 = doc(
-        &store,
-        "d1",
-        "personal",
-        "guide-a",
-        "A",
-        "# A\n\nTesting the suite with pest, at enough length to be its own section.\n",
-    );
-    indexed(&e, &store).await;
-    assert!(store.vec_count().unwrap() > 0);
-    let (html, _) = store
-        .write_html_document_change(
-            &[],
-            "n1",
-            "personal",
-            "guide-a",
-            "guide-a.html",
-            "guide-a.html",
-            vec![tracon::corpus::html::HtmlFile {
-                path: "guide-a.html".into(),
-                bytes: b"<title>A</title><p>now a page</p>".to_vec(),
-            }],
-            Some("h"),
-            false,
-            None,
-            None,
-        )
-        .unwrap();
-    assert_eq!(html.id, d1);
-
-    let question = "testing the suite";
-    let q = query(&e, question).await.unwrap();
-    let near = store
-        .vec_search("personal", "document", "stub-embed", &q, 5)
-        .unwrap();
-    assert!(near.iter().any(|n| n.source_id == d1), "{near:?}");
-    let hits = store
-        .doc_search_hybrid(Some("personal"), None, "pest suite", 5, &near)
-        .unwrap();
-    assert!(hits.is_empty(), "{hits:#?}");
-
-    assert!(store.vec_forget_unembedded_documents().unwrap() > 0);
-    assert_eq!(store.vec_count().unwrap(), 0);
 }
 
 /// An endpoint that is not running is the normal case on a node where nobody
@@ -378,22 +280,20 @@ async fn a_document_that_becomes_html_leaves_no_stale_vector_hit() {
 async fn a_dead_endpoint_is_an_error_not_a_panic() {
     state::isolate();
     let (store, e) = setup("http://127.0.0.1:1");
-    doc(
+    memory(
         &store,
-        "d1",
         "personal",
-        "guide-a",
-        "A",
+        "d1",
         "# A\n\nSome text long enough to be a section of its own here.\n",
     );
     let err = e
-        .index_record("document", "d1", "personal", "body text here")
+        .index_record("d1", "personal", "body text here")
         .await
         .unwrap_err();
     assert!(err.to_string().contains("embedding endpoint"), "{err}");
     // FTS is untouched: the corpus is still searchable as text.
     assert!(!store
-        .doc_search(Some("personal"), None, "text", 5)
+        .recall("personal", "text", None, None, None, 5)
         .unwrap()
         .is_empty());
 }
@@ -403,30 +303,23 @@ async fn a_failing_endpoint_leaves_the_index_consistent() {
     state::isolate();
     let (s, base) = stub().await;
     let (store, e) = setup(&base);
-    doc(
+    memory(
         &store,
-        "d1",
         "personal",
-        "guide-a",
-        "A",
+        "d1",
         "# A\n\nTesting the suite with pest, at enough length to be its own section.\n",
     );
     indexed(&e, &store).await;
     let good = store.vec_count().unwrap();
 
     *s.fail.lock().unwrap() = true;
-    let d1 = doc(
+    memory(
         &store,
-        "d1",
         "personal",
-        "guide-a",
-        "A",
+        "d1",
         "# A\n\nDeploying and releasing, at enough length to be its own section here.\n",
     );
-    assert!(e
-        .index_record("document", &d1, "personal", "new body")
-        .await
-        .is_err());
+    assert!(e.index_record("d1", "personal", "new body").await.is_err());
     // The stale vectors are dropped rather than left claiming to describe text
     // that no longer exists: fewer results, never wrong ones.
     assert!(store.vec_count().unwrap() < good || store.vec_count().unwrap() == 0);
@@ -440,18 +333,13 @@ async fn a_dimension_mismatch_is_refused() {
     let (s, base) = stub().await;
     let (store, e) = setup(&base);
     *s.wrong_dim.lock().unwrap() = true;
-    doc(
+    memory(
         &store,
-        "d1",
         "personal",
-        "guide-a",
-        "A",
+        "d1",
         "# A\n\nSome text long enough to be a section of its own here.\n",
     );
-    let err = e
-        .index_record("document", "d1", "personal", "body")
-        .await
-        .unwrap_err();
+    let err = e.index_record("d1", "personal", "body").await.unwrap_err();
     assert!(err.to_string().contains("dimension"), "{err}");
     assert_eq!(store.vec_count().unwrap(), 0);
 }
@@ -463,7 +351,7 @@ async fn a_memory_is_indexed_as_one_chunk_on_its_own_channel() {
     let (store, e) = setup(&base);
     memory(&store, "work", "m1", "the check command is pest");
     let rows = store.rows_to_embed().unwrap();
-    assert!(rows.iter().any(|(t, ..)| t == "memory"));
+    assert!(rows.iter().any(|(id, ..)| id == "m1"));
     indexed(&e, &store).await;
 
     let q = query(&e, "how do I run the suite").await.unwrap();
@@ -478,23 +366,21 @@ async fn a_memory_is_indexed_as_one_chunk_on_its_own_channel() {
 }
 
 /// The claim the roadmap set as the bar for doing this at all: a question FTS
-/// cannot answer, because it shares no words with the document that answers it.
+/// cannot answer, because it shares no words with the memory that answers it.
 #[tokio::test]
 async fn a_query_fts_cannot_answer_is_answered_by_the_vector_leg() {
     state::isolate();
     let (_stub, base) = stub().await;
     let (store, e) = setup(&base);
-    doc(&store, "d1", "personal", "guide-testing", "Running the suite",
-        "# Running the suite\n\nRun pest before pushing. It is the whole workspace, and nothing else runs it.\n");
-    doc(&store, "d2", "personal", "guide-noise", "Unrelated",
-        "# Unrelated\n\nA document about deploying and releasing, which shares no ideas with the other one.\n");
+    memory(&store, "personal", "d1", "# Running the suite\n\nRun pest before pushing. It is the whole workspace, and nothing else runs it.\n");
+    memory(&store, "personal", "d2", "# Unrelated\n\nA note about deploying and releasing, which shares no ideas with the other one.\n");
     indexed(&e, &store).await;
 
-    // No word here appears in either document.
+    // No word here appears in either memory.
     let question = "how do I check my work";
     assert!(
         store
-            .doc_search(Some("personal"), None, question, 5)
+            .recall("personal", question, None, None, None, 5)
             .unwrap()
             .is_empty(),
         "FTS answered it after all; the test no longer proves anything"
@@ -504,19 +390,14 @@ async fn a_query_fts_cannot_answer_is_answered_by_the_vector_leg() {
         .await
         .map(|v| {
             store
-                .vec_search("personal", "document", "stub-embed", &v, 8)
+                .vec_search("personal", "memory", "stub-embed", &v, 8)
                 .unwrap()
         })
         .unwrap();
     let hits = store
-        .doc_search_hybrid(Some("personal"), None, question, 5, &near)
+        .recall_hybrid("personal", question, None, None, None, 5, &near)
         .unwrap();
-    assert_eq!(
-        hits.first().map(|h| h.slug.clone().unwrap()),
-        Some("guide-testing".into()),
-        "{hits:#?}"
-    );
-    // And the hit carries the paragraph it matched, not the top of the file.
+    assert_eq!(hits.first().map(|h| h.id.as_str()), Some("d1"), "{hits:#?}");
     assert!(hits[0].text.contains("pest"), "{:?}", hits[0].text);
 }
 
@@ -619,53 +500,20 @@ async fn no_vectors_is_the_text_only_ranking_unchanged() {
     state::isolate();
     let (_stub, base) = stub().await;
     let (store, _e) = setup(&base);
-    doc(
+    memory(
         &store,
-        "d1",
         "personal",
-        "guide-a",
-        "A",
+        "d1",
         "# A\n\nRun pest to test the suite, at enough length to be its own section.\n",
     );
-    let plain = store.doc_search(Some("personal"), None, "pest", 5).unwrap();
+    let plain = store
+        .recall("personal", "pest", None, None, None, 5)
+        .unwrap();
     let hybrid = store
-        .doc_search_hybrid(Some("personal"), None, "pest", 5, &[])
+        .recall_hybrid("personal", "pest", None, None, None, 5, &[])
         .unwrap();
     assert_eq!(plain, hybrid);
     assert!(!plain.is_empty());
-}
-
-/// The corpus's own documents open with their title as an H1. Prepending the
-/// title again is how a snippet ends up saying it twice.
-#[tokio::test]
-async fn a_title_the_body_already_carries_is_not_repeated() {
-    state::isolate();
-    let (_stub, base) = stub().await;
-    let (store, e) = setup(&base);
-    let d1 = doc(
-        &store,
-        "d1",
-        "personal",
-        "guide-testing",
-        "Running the suite",
-        "# Running the suite\n\nRun pest before pushing anything at all, every single time.\n",
-    );
-    indexed(&e, &store).await;
-
-    let q = query(&e, "how do I verify my work").await.unwrap();
-    let near = store
-        .vec_search("personal", "document", "stub-embed", &q, 5)
-        .unwrap();
-    let hits = store
-        .doc_search_hybrid(Some("personal"), None, "how do I verify my work", 5, &near)
-        .unwrap();
-    assert_eq!(hits[0].id, d1);
-    assert_eq!(
-        hits[0].text.matches("Running the suite").count(),
-        1,
-        "the title is in the snippet twice: {:?}",
-        hits[0].text
-    );
 }
 
 /// A local model server with an API key is the ordinary case, not an exotic
@@ -714,21 +562,18 @@ async fn no_key_file_sends_no_authorization() {
 
 /// Vectors are derived data, and the proof of that is that losing them costs
 /// nothing but the time to rebuild. Delete the index outright — the table and
-/// its metadata, as a corrupt or half-written file would — and `tracon doc
-/// reindex` puts the same answers back, from the corpus alone.
+/// its metadata, as a corrupt or half-written file would — and `tracon
+/// memory reindex` puts the same answers back, from the memories alone.
 #[tokio::test]
 async fn the_index_is_rebuilt_from_the_corpus_after_it_is_deleted() {
     state::isolate();
     let (_stub, base) = stub().await;
     let (store, e) = setup(&base);
-    let d1 = doc(&store, "d1", "personal", "guide-testing", "Running the suite",
-        "# Running the suite\n\nRun pest to check the whole workspace before you push anything at all.\n");
-    let d2 = doc(
+    memory(&store, "personal", "d1", "# Running the suite\n\nRun pest to check the whole workspace before you push anything at all.\n");
+    memory(
         &store,
-        "d2",
         "personal",
-        "guide-shipping",
-        "Shipping",
+        "d2",
         "# Shipping\n\nMerging to main deploys. A release goes out on every merge.\n",
     );
     memory(
@@ -749,12 +594,12 @@ async fn the_index_is_rebuilt_from_the_corpus_after_it_is_deleted() {
         let v = query(&e, q).await.unwrap();
         before.push(
             store
-                .vec_search("personal", "document", "stub-embed", &v, 3)
+                .vec_search("personal", "memory", "stub-embed", &v, 3)
                 .unwrap(),
         );
     }
-    assert_eq!(before[0][0].source_id, d1);
-    assert_eq!(before[1][0].source_id, d2);
+    assert_eq!(before[0][0].source_id, "d1");
+    assert_eq!(before[1][0].source_id, "d2");
     let indexed_chunks = store.vec_count().unwrap();
     assert!(indexed_chunks >= 3);
 
@@ -764,7 +609,7 @@ async fn the_index_is_rebuilt_from_the_corpus_after_it_is_deleted() {
     assert_eq!(store.vec_count().unwrap(), 0);
     let v = query(&e, questions[0]).await.unwrap();
     assert!(store
-        .vec_search("personal", "document", "stub-embed", &v, 3)
+        .vec_search("personal", "memory", "stub-embed", &v, 3)
         .unwrap()
         .is_empty());
 
@@ -775,7 +620,7 @@ async fn the_index_is_rebuilt_from_the_corpus_after_it_is_deleted() {
     ))
     .await
     .unwrap();
-    assert_eq!(done.records, 3, "two documents and one memory");
+    assert_eq!(done.records, 3);
     assert_eq!(done.chunks as i64, indexed_chunks);
     assert_eq!(store.vec_count().unwrap(), indexed_chunks);
 
@@ -783,7 +628,7 @@ async fn the_index_is_rebuilt_from_the_corpus_after_it_is_deleted() {
     for (q, was) in questions.iter().zip(&before) {
         let v = query(&e, q).await.unwrap();
         let now = store
-            .vec_search("personal", "document", "stub-embed", &v, 3)
+            .vec_search("personal", "memory", "stub-embed", &v, 3)
             .unwrap();
         let ids = |hits: &Vec<tracon::store::vectors::Neighbour>| {
             hits.iter()
@@ -815,32 +660,28 @@ async fn a_rebuild_on_a_node_that_does_not_embed_is_refused() {
 
 /// A query that means nothing in this corpus must find nothing. The vector
 /// index always has a nearest chunk, however far, so without a similarity
-/// floor every query came back with whichever document happened to be least
+/// floor every query came back with whichever memory happened to be least
 /// unlike it, ranked as a match.
 #[tokio::test]
 async fn a_query_nothing_resembles_finds_nothing() {
     state::isolate();
     let (_stub, base) = stub().await;
     let (store, _e) = setup(&base);
-    doc(&store, "d1", "personal", "guide-testing", "Running the suite",
-        "# Running the suite\n\nRun pest before pushing. It is the whole workspace, and nothing else runs it.\n");
+    memory(&store, "personal", "d1", "# Running the suite\n\nRun pest before pushing. It is the whole workspace, and nothing else runs it.\n");
     let cfg = config(&base);
     let e = Embedder::new(cfg.clone(), store.clone(), reqwest::Client::new());
     indexed(&e, &store).await;
 
-    // No topic word, and no word of the document either: the stub embeds it
+    // No topic word, and no word of the memory either: the stub embeds it
     // orthogonally to everything indexed.
     let question = "note-zxqv-plork";
     let near = Embedder::new(cfg.clone(), store.clone(), reqwest::Client::new())
         .neighbours(Some("personal"), question, 8)
         .await;
     let hits = store
-        .doc_search_hybrid(Some("personal"), None, question, 8, &near.hits)
+        .recall_hybrid("personal", question, None, None, None, 8, &near.hits)
         .unwrap();
-    assert!(
-        hits.is_empty(),
-        "an unrelated document came back: {hits:#?}"
-    );
+    assert!(hits.is_empty(), "an unrelated memory came back: {hits:#?}");
 
     // The floor must not cost the semantic match it exists beside.
     let question = "how do I check my work";
@@ -848,13 +689,9 @@ async fn a_query_nothing_resembles_finds_nothing() {
         .neighbours(Some("personal"), question, 8)
         .await;
     let hits = store
-        .doc_search_hybrid(Some("personal"), None, question, 8, &near.hits)
+        .recall_hybrid("personal", question, None, None, None, 8, &near.hits)
         .unwrap();
-    assert_eq!(
-        hits.first().and_then(|h| h.slug.as_deref()),
-        Some("guide-testing"),
-        "{hits:#?}"
-    );
+    assert_eq!(hits.first().map(|h| h.id.as_str()), Some("d1"), "{hits:#?}");
 }
 
 /// Another model of the same length: nothing about the text or the vectors'
@@ -1150,4 +987,41 @@ async fn a_choice_applies_without_a_restart() {
         reqwest::Client::new(),
     );
     assert_eq!(e.target("personal"), Ok(None));
+}
+
+/// An older release indexed documents too. Nothing searches them now, so the
+/// background task forgets their vectors, and keeps the memories'.
+#[tokio::test]
+async fn the_vectors_of_stored_documents_are_forgotten() {
+    state::isolate();
+    let (_stub, base) = stub().await;
+    let (store, e) = setup(&base);
+    support::rows::stored_document(&store, "personal", "guide-a", "Run pest.", false);
+    memory(&store, "personal", "m1", "the check command is pest");
+    assert_eq!(indexed(&e, &store).await, 1, "only the memory is embedded");
+    store
+        .vec_put(
+            &tracon::store::vectors::Vector {
+                source_table: "document".into(),
+                source_id: "doc-guide-a".into(),
+                chunk_ix: 0,
+                channel: "personal".into(),
+                model: "stub-embed".into(),
+                text_hash: "h".into(),
+                offset: 0,
+                len: 9,
+            },
+            &[1.0, 0.0, 0.0, 0.0],
+        )
+        .unwrap();
+    assert_eq!(store.vec_count().unwrap(), 2);
+    let task = tokio::spawn(tracon::embed::run(e, tracon::stream::Bus::new()));
+    let mut tries = 0;
+    while store.vec_count().unwrap() != 1 {
+        tries += 1;
+        assert!(tries < 500, "the document's vector is still there");
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    task.abort();
+    assert_eq!(store.vec_indexed("memory", "m1").unwrap().len(), 1);
 }

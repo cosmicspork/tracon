@@ -26,8 +26,6 @@ grants as every other call:
 
 - the forge's issues: `issue_read`, `issue_list`, `issue_create`, `issue_edit`,
   `issue_close`, `issue_reopen`, `issue_comment`;
-- documents: `doc_read`, `doc_search`, `doc_write`, `doc_edit` (deleting and
-  archiving are yours);
 - memories: `recall`, `retain`, `memory_amend`. With no project of its own, what
   it keeps is the whole channel's (scope `global`). The MCP `instructions` it is
   given on connecting index the channel's memories and ask it to retain what it

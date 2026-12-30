@@ -922,7 +922,6 @@ mod tests {
             resource: None,
             command: Some("git push origin HEAD"),
             arguments: None,
-            doc_kinds: None,
             server_read_hint: false,
         });
         assert_eq!(d.verdict, Verdict::Deny);

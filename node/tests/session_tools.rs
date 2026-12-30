@@ -529,7 +529,7 @@ async fn a_coordinator_starts_in_an_empty_scratch_workspace_with_its_own_tools()
         "session_start",
         "session_stop",
         "ask_operator",
-        "doc_write",
+        "retain",
         "web_fetch",
     ] {
         assert!(offered.iter().any(|n| n == name), "{name} in {offered:?}");

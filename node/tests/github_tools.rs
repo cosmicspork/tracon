@@ -1497,7 +1497,7 @@ async fn each_phase_lists_exactly_its_tools_of_the_channels() {
     // The channel has GitHub and no GitLab or Jira: GitHub's reading tools
     // are there, its writes are not, and nothing of the others is.
     for offered in [
-        "doc_write",
+        "retain",
         "ask_operator",
         "work_discover",
         "pr_status",

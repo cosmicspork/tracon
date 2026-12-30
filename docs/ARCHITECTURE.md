@@ -436,21 +436,6 @@ runs. `config::path_guard` holds each such key to rules for what it names
   `~/.config/gh`, ..., and a pod's service-account token); and owned and writable as a
   program's directories are, except that the node's user may write them. A secret
   directory may not hold the state directory.
-- **The export directory** (`docs.export_dir`): only the node's own export area
-  (`<data dir>/tracon/exports`), or an existing directory that holds a `.tracon-export`
-  file and is outside every place an agent can write. The marker says the operator set
-  the directory aside; it is not proof of that on its own, since an agent can write one
-  into its own volume, which is why the place rule applies too. Never `/`, a system
-  directory (`/etc`, `/usr`, `/var/lib`, `/System`, ...), the home directory itself,
-  inside the configuration or state directory or a worktree root, a directory holding
-  the configuration or state directory, or inside or holding a package manager's prefix.
-  The export itself is written through the directory it checked: the directory is
-  opened as itself (`O_NOFOLLOW`) and its descriptor compared by identity with what the
-  check's own walk found, and from then on everything goes through that descriptor
-  (`archive` opened from it the same way, documents read with `O_NOFOLLOW`, written to a
-  new file with `O_EXCL | O_NOFOLLOW` and renamed with `renameat`, stale ones removed
-  with `unlinkat` after an `lstat`). A link where a document goes is refused, and no
-  link repointed after the check can move the export somewhere else.
 - **Roots** (`session.worktree_root`, `external.repo_roots`): never `/`, a system
   directory, inside the configuration directory, a directory holding the configuration or
   state directory, or inside or holding a package manager's prefix.
@@ -1738,8 +1723,7 @@ as the review's summary at the submitted commit, never as shown work and never s
 the forge. Its files are read from the
 workspace snapshot the node exports, never a host path the agent names: a path that
 leaves the root, names `.git` or passes through a symbolic link is refused. They are
-stored as an immutable HTML bundle (`shown-<id>`, a slug `doc_write` and `doc_delete`
-refuse), so a page is served only from the preview origin under its content security
+stored as an immutable HTML bundle (`shown-<id>`), so a page is served only from the preview origin under its content security
 policy; plain files get a listing the node writes, and the caption is rendered
 with its images named rather than fetched. The `shown_work` row records the commit the
 workspace was at; a review reads it against its latest revision and marks it stale once
@@ -2277,7 +2261,7 @@ Invariants on top of the wire:
   command still opens it far enough to ack it with "the owner runs an older build",
   so the sender hears why at once instead of timing out.
 
-## Memory and documents
+## Memory
 
 The node owns memory; harness-native memory is disabled. **Bank identity comes from
 the channel and project id in the mesh, never from cwd or git root** — ephemeral
@@ -2305,10 +2289,11 @@ resolves against its own providers as it does a phase's model. Every vector row 
 the model and length it came from: another of either is embedded again, and two models'
 distances are never compared, so a search across channels fuses a list for each model.
 
-Documents are the same store, separate table, different lifecycle: long, named,
-edited as artifacts, chunked on headings for retrieval but always returned with
-their slug. Memories point at documents — a twenty-token pointer beats an injected
-page. Session orientation is assembled per session from the corpus, the node's own
+The node kept documents too, until they moved to a service of their own (share), which a
+node reaches as an `[[mcp_server]]`. What an older release stored stays in the store,
+read-only, and `tracon doc export` writes it out as files; the tables remain because
+`show_work` keeps its pages in them. A document the operator had pinned to a channel
+became one of its operator notes. Session orientation is assembled per session from the corpus, the node's own
 facts, and the policy's deny reasons, delivered as a read-only file and recorded as
 an event, so the transcript shows what the agent was told.
 
@@ -2316,15 +2301,14 @@ an event, so the transcript shows what the agent was told.
 system orientation is generated from the node's own state: the node and harness,
 the item and phase, the tool names this channel serves, the enforced agreements.
 It is followed by sections that carry a heading saying they are not tracon's —
-*Operator notes*, the standing text on the channel's launch manifest; and *Pinned
-documents*, the ones the operator pinned to every session on the channel. A
+*Operator notes*, the standing text on the channel's launch manifest. A
 session that cannot tell a system fact from a human's preference weighs neither
 correctly, so the boundary is stated rather than left to be inferred.
 
 **Orientation also reserves its space for the work before the guides.** What the
 session is for and what bounds it — the node it runs on, the item and phase, the
 plan or the diff under review, the enforced agreements, the operator's directives,
-notes and launch customization, and the channel's pinned documents — is
+notes and launch customization — is
 assembled first and is never dropped to make room for
 anything else. Other ready work is discretionary and gets what is left of the
 context cap, in ledger order.
@@ -2996,14 +2980,14 @@ settled, as approving or publishing reads its workspace again. Settings → Node
 store, directories measured on disk; plugins by their builds, each one's data by
 channel, and its logs), where each kind that has a real delete is
 deleted, and what that delete does beyond the node; the Nodes screen carries the
-serving node's total. Documents, memories and work items delete one at a time and
+serving node's total. Memories and work items delete one at a time and
 replicate the delete as a tombstone; workspaces and harness state go through Runtime
 storage once their session is archived, by hand or on that schedule; the artefact stash
 (`stash_put`, `stash_get`: bytes for sessions only, never mounted into a check or a
 preparation) evicts its least recently used entries past 1 GB per repository; sessions, their logs and evidence have no
 delete. Tombstone semantics wait until replication makes a
 propagated delete matter, and that decision is due before it does. Plain-text export for every kind: no format readable
-only by this binary. Documents export as plain Markdown and import back by filename
+only by this binary. Documents an older release stored export as plain files, named by slug
 alone; a session package is JSON that `tracon session show` renders with nothing
 running; the whole node exports as data contract v1 (`node/src/contract.rs`,
 `docs/reference/data-contract.md`), every table placed under a kind or omitted with a

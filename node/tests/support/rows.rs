@@ -127,3 +127,29 @@ pub fn review_row(id: &str, session: &str, state: &str) -> ReviewRow {
         after: Vec::new(),
     }
 }
+
+/// A Markdown document as an older release stored it, and its hash: nothing
+/// writes one now.
+pub fn stored_document(
+    store: &tracon::store::Store,
+    channel: &str,
+    slug: &str,
+    body: &str,
+    archived: bool,
+) -> String {
+    let hash = tracon::corpus::hash_body(body);
+    store
+        .write_change(
+            "n1",
+            channel,
+            "document",
+            tracon_sync::ChangeOp::Upsert,
+            &format!("doc-{slug}"),
+            serde_json::json!({
+                "channel": channel, "slug": slug, "kind": "other", "title": slug, "body": body,
+                "hash": hash, "archived": i64::from(archived), "created_ms": 1, "updated_ms": 1,
+            }),
+        )
+        .unwrap();
+    hash
+}

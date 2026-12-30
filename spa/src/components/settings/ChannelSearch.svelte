@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Settings › Channels › Search: the model a channel's memories and
-  // documents are embedded with (`embed.model`, shared by its members), and
+  // Settings › Channels › Search: the model a channel's memories
+  // are embedded with (`embed.model`, shared by its members), and
   // how its index stands on this node. In Labs (`channel-embedding`).
   import { Card } from '@tracon/ui/svelte'
   import { api } from '../../lib/api'
@@ -77,7 +77,7 @@
   }
 </script>
 
-<Card title="Search" note={`The model ${channel}'s memories and documents are searched with, beside keywords. Shared by every member; each node embeds its own copy.`}>
+<Card title="Search" note={`The model ${channel}'s memories are searched with, beside keywords. Shared by every member; each node embeds its own copy.`}>
   {#if failed}<p class="note crit" role="alert">{failed}</p>{/if}
   {#if current && status}
     <div class="fgrid two">

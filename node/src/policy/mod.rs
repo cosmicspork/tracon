@@ -43,18 +43,17 @@ pub struct Rule {
     #[serde(default)]
     pub matches: Vec<String>,
     /// Allow rules for tools only: every named argument must match one of its
-    /// globs (`*` is the only wildcard), so a rule can allow `doc_write` for
-    /// working notes without allowing it for every document. Deny rules have no
+    /// globs (`*` is the only wildcard), so a rule can allow `service_start`
+    /// for one service without allowing it for every other. Deny rules have no
     /// need of it; their substrings already see the arguments.
     ///
-    /// One key is not an argument: `slug_working_note = true` matches a call
-    /// whose `slug` classifies to a document kind the node's configuration
-    /// marks `working_note` (`[[docs.kind]]`), so which documents are working
-    /// notes is said once, where the kinds are.
-    ///
-    /// Another is `server_read_hint = true`: it matches a call to a tool of a
+    /// One key is not an argument: `server_read_hint = true` matches a call to a tool of a
     /// configured `[[mcp_server]]` whose entry sets `trust_read_hints` and
     /// whose server marks the tool read-only ([`Request::server_read_hint`]).
+    ///
+    /// Another, `slug_working_note`, scoped an allow by a document's kind while
+    /// the node kept documents. A signed bundle may still carry it; it matches
+    /// nothing.
     #[serde(default)]
     pub args: std::collections::BTreeMap<String, ArgMatch>,
     /// Channels this applies to. Empty means every channel.
@@ -63,8 +62,8 @@ pub struct Rule {
 }
 
 /// What a rule's `args` entry holds: globs one of which the argument must
-/// match, or, for [`SLUG_WORKING_NOTE`], whether the slug must be a working
-/// note, or, for [`SERVER_READ_HINT`], `true`.
+/// match, or, for [`SERVER_READ_HINT`], `true`. [`SLUG_WORKING_NOTE`] still
+/// parses as a flag and matches nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum ArgMatch {
@@ -72,8 +71,9 @@ pub enum ArgMatch {
     Flag(bool),
 }
 
-/// The `args` key that matches a document's slug by its kind's
-/// `working_note`, not by globs.
+/// The retired `args` key that matched the slug of one of the node's own
+/// documents by its kind. Still read, so a bundle signed with it loads; it
+/// matches nothing.
 pub const SLUG_WORKING_NOTE: &str = "slug_working_note";
 
 /// The `args` key that matches a tool of a configured MCP server by what the
@@ -91,43 +91,22 @@ impl ArgMatch {
                 .and_then(serde_json::Value::as_str)
         };
         match (key, self) {
-            (SLUG_WORKING_NOTE, ArgMatch::Flag(want)) => {
-                // No configured kinds, no working notes: asked.
-                match (value("slug"), req.doc_kinds) {
-                    (Some(slug), Some(kinds)) => {
-                        crate::mcp::docs::is_working_note(kinds, slug.trim()) == *want
-                    }
-                    _ => false,
-                }
-            }
             // Only `true` says anything: `false` would match every other tool
             // there is, which nobody means by it.
             (SERVER_READ_HINT, ArgMatch::Flag(want)) => *want && req.server_read_hint,
             (SERVER_READ_HINT, ArgMatch::Globs(_)) => false,
-            (SLUG_WORKING_NOTE, ArgMatch::Globs(_)) | (_, ArgMatch::Flag(_)) => false,
+            (SLUG_WORKING_NOTE, _) | (_, ArgMatch::Flag(_)) => false,
             (_, ArgMatch::Globs(globs)) => {
                 value(key).is_some_and(|v| globs.iter().any(|g| glob(g, v)))
             }
         }
     }
 
-    /// This entry as the globs an operator reads it as: a working-note flag
-    /// is shown as the slugs it covers under `kinds` now.
-    fn described(
-        &self,
-        key: &str,
-        kinds: Option<&[crate::config::DocKind]>,
-    ) -> (String, Vec<String>) {
+    /// This entry as the globs an operator reads it as. The retired
+    /// working-note flag covers no slugs.
+    fn described(&self, key: &str) -> (String, Vec<String>) {
         match (key, self) {
-            (SLUG_WORKING_NOTE, ArgMatch::Flag(true)) => (
-                "slug".into(),
-                kinds
-                    .unwrap_or_default()
-                    .iter()
-                    .filter(|k| k.working_note)
-                    .map(|k| format!("{}-*", k.prefix))
-                    .collect(),
-            ),
+            (SLUG_WORKING_NOTE, _) => ("slug".into(), Vec::new()),
             (_, ArgMatch::Globs(globs)) => (key.to_string(), globs.clone()),
             (_, ArgMatch::Flag(flag)) => (key.to_string(), vec![flag.to_string()]),
         }
@@ -472,7 +451,7 @@ pub(crate) fn glob(pattern: &str, value: &str) -> bool {
 /// purpose: adapters may improve their prose without changing authority.
 pub struct Request<'a> {
     pub channel: &'a str,
-    /// Exact adapter-normalized action (`read`, `bash`, `doc_read`).
+    /// Exact adapter-normalized action (`read`, `bash`, `pr_status`).
     pub action: &'a str,
     /// Semantic class used by broad rules (`read`, `execute`, `tool`).
     pub kind: Option<&'a str>,
@@ -482,9 +461,6 @@ pub struct Request<'a> {
     pub command: Option<&'a str>,
     /// A brokered tool call's arguments, for allow rules scoped by them.
     pub arguments: Option<&'a serde_json::Value>,
-    /// The node's configured document kinds, which `slug_working_note`
-    /// classifies a slug by. `None` where no document is in question.
-    pub doc_kinds: Option<&'a [crate::config::DocKind]>,
     /// The tool is a configured `[[mcp_server]]`'s, its entry sets
     /// `trust_read_hints`, and the server's latest listing marks it
     /// read-only (`mcp::upstream::Registry::read_hint`). What
@@ -497,7 +473,7 @@ pub struct Request<'a> {
 /// production incident has to be able to say so. The fields that say where it
 /// goes (a key, a project, a slug) are still matched.
 fn prose_fields(action: &str) -> &'static [&'static str] {
-    use crate::mcp::{docs, github, gitlab, review, work};
+    use crate::mcp::{github, gitlab, review, work};
     match action {
         // The note and the commit message are the agent's account of the
         // work, which may well say what it did not push.
@@ -524,9 +500,7 @@ fn prose_fields(action: &str) -> &'static [&'static str] {
         | crate::mcp::issues::ISSUE_COMMENT
         | github::PR_REPLY
         | gitlab::MR_COMMENT
-        | gitlab::MR_REPLY
-        | docs::DOC_WRITE => &["body"],
-        docs::DOC_EDIT => &["edits"],
+        | gitlab::MR_REPLY => &["body"],
         _ => &[],
     }
 }
@@ -693,8 +667,8 @@ impl Policy {
     /// drift: the operator would be told what a parallel model believes the
     /// gate does, which is exactly the claim that cannot be checked when it
     /// matters. What is added here is only what a verdict alone cannot carry —
-    /// that `doc_write` is asked in general but unattended for a working
-    /// note — and that comes from the same rules, named so the operator can
+    /// that `service_start` is asked in general but unattended for the
+    /// browser — and that comes from the same rules, named so the operator can
     /// go and read them.
     pub fn explain(&self, req: &Request) -> Standing {
         let decision = self.decide(req);
@@ -712,7 +686,7 @@ impl Policy {
                     args: rule
                         .args
                         .iter()
-                        .map(|(key, want)| want.described(key, req.doc_kinds))
+                        .map(|(key, want)| want.described(key))
                         .collect(),
                 })
                 .collect()
@@ -923,7 +897,6 @@ mod tests {
             resource: None,
             command: Some(command),
             arguments: None,
-            doc_kinds: None,
             server_read_hint: false,
         }
     }
@@ -936,7 +909,6 @@ mod tests {
             resource: None,
             command: None,
             arguments: Some(args),
-            doc_kinds: Some(default_kinds()),
             server_read_hint: false,
         }
     }
@@ -1020,12 +992,6 @@ mod tests {
         assert_eq!(named.shipped_would(&req), None);
     }
 
-    fn default_kinds() -> &'static [crate::config::DocKind] {
-        static KINDS: std::sync::LazyLock<Vec<crate::config::DocKind>> =
-            std::sync::LazyLock::new(crate::config::default_doc_kinds);
-        &KINDS
-    }
-
     #[test]
     fn the_browser_runs_unattended_and_any_other_service_is_asked() {
         let p = Policy::shipped();
@@ -1056,49 +1022,6 @@ mod tests {
         assert!(!glob("exact", "exactly"));
     }
 
-    #[test]
-    fn working_notes_are_written_unattended_and_other_documents_are_asked() {
-        let p = policy();
-        for slug in [
-            "note-personal",
-            "repo-integrations",
-            "meeting-weekly",
-            "inbox-idea",
-        ] {
-            let args = serde_json::json!({ "slug": slug, "body": "x" });
-            let d = p.decide(&tool("doc_write", &args, "doc_write"));
-            assert_eq!(d.verdict, Verdict::Allow, "{slug}");
-        }
-        for args in [
-            serde_json::json!({ "slug": "plan-migration", "body": "x" }),
-            serde_json::json!({ "slug": "guide-deploy", "body": "x" }),
-            serde_json::json!({ "body": "no slug" }),
-        ] {
-            let d = p.decide(&tool("doc_write", &args, "doc_write"));
-            assert_eq!(d.verdict, Verdict::Ask, "{args}");
-        }
-        // An edit is held to the same rule as a write.
-        let edit = serde_json::json!([{ "old_str": "a", "new_str": "b" }]);
-        let args = serde_json::json!({ "slug": "note-personal", "if_hash": "h", "edits": edit });
-        let d = p.decide(&tool("doc_edit", &args, "doc_edit"));
-        assert_eq!(d.verdict, Verdict::Allow);
-        let args = serde_json::json!({ "slug": "plan-migration", "if_hash": "h", "edits": edit });
-        let d = p.decide(&tool("doc_edit", &args, "doc_edit"));
-        assert_eq!(d.verdict, Verdict::Ask);
-        // Deleting is never a working note's upkeep: even a note is asked.
-        let args = serde_json::json!({ "slug": "note-personal" });
-        let d = p.decide(&tool("doc_delete", &args, "doc_delete note-personal"));
-        assert_eq!(d.verdict, Verdict::Ask);
-        // Nor is archiving or restoring one.
-        let args = serde_json::json!({ "slug": "note-personal", "archived": true });
-        let d = p.decide(&tool(
-            "doc_archive",
-            &args,
-            "doc_archive note-personal · archive",
-        ));
-        assert_eq!(d.verdict, Verdict::Ask);
-    }
-
     /// The shipped bundle as its version names it. A node refuses a different
     /// bundle under the version it runs, and is offered the shipped one only
     /// when that version is higher: `doc_edit` joined the working-notes allow
@@ -1113,8 +1036,8 @@ mod tests {
         assert_eq!(
             (policy().version, sha.as_str()),
             (
-                37,
-                "845f9690b77bfd21f6261ea8c1849d9350f0d2b44771503e3f9c3da0e44bb1e5"
+                38,
+                "5243304e3a0b4f4bd4e7930bf900860d3aa42f49bbc8c126e30504c9bc897063"
             ),
             "working-agreements.toml changed: raise its version and pin the new hash"
         );
@@ -1172,35 +1095,25 @@ mod tests {
         }
     }
 
+    /// An operator's own signed bundle may still carry the key that scoped an
+    /// allow to the node's working notes: it loads, allows nothing, and is
+    /// shown covering no slugs.
     #[test]
-    fn a_working_note_is_whatever_the_configuration_says_it_is() {
-        let p = policy();
-        let mut kinds: Vec<crate::config::DocKind> = default_kinds()
-            .iter()
-            .filter(|k| k.prefix != "meeting")
-            .cloned()
-            .collect();
-        kinds.push(crate::config::DocKind {
-            prefix: "runbook".into(),
-            label: "Runbook".into(),
-            description: String::new(),
-            working_note: true,
-        });
-        let decide = |slug: &str, kinds: Option<&[crate::config::DocKind]>| {
-            let args = serde_json::json!({ "slug": slug, "body": "x" });
-            p.decide(&Request {
-                doc_kinds: kinds,
-                ..tool("doc_write", &args, "doc_write")
-            })
-            .verdict
-        };
-        assert_eq!(decide("runbook-deploy", Some(&kinds)), Verdict::Allow);
-        assert_eq!(decide("note-x", Some(&kinds)), Verdict::Allow);
-        assert_eq!(decide("meeting-weekly", Some(&kinds)), Verdict::Ask);
-        // A reserved kind is never a working note, and without the node's
-        // kinds nothing is.
-        assert_eq!(decide("plan-x", Some(&kinds)), Verdict::Ask);
-        assert_eq!(decide("note-x", None), Verdict::Ask);
+    fn a_bundle_scoped_by_working_notes_still_loads_and_allows_nothing() {
+        for flag in ["true", "false"] {
+            let p: Policy = toml::from_str(&format!(
+                "version = 1\n[[rule]]\nid = \"notes\"\nverdict = \"allow\"\nreason = \"r\"\n\
+                 kinds = [\"tool\"]\nmatches = [\"doc_write\"]\n\
+                 args = {{ slug_working_note = {flag} }}\n"
+            ))
+            .unwrap();
+            let args = serde_json::json!({ "slug": "note-x", "body": "x" });
+            let req = tool("doc_write", &args, "doc_write");
+            assert_eq!(p.decide(&req).verdict, Verdict::Ask, "{flag}");
+            let standing = p.explain(&req);
+            assert_eq!(standing.scoped.len(), 1);
+            assert!(standing.scoped[0].args["slug"].is_empty(), "{flag}");
+        }
     }
 
     #[test]
@@ -1212,7 +1125,7 @@ mod tests {
             verdict = "allow"
             reason = "r"
             kinds = ["tool"]
-            matches = ["doc_write"]
+            matches = ["share__doc_write"]
             args = { slug = ["runbook-*"] }
 
             [[rule]]
@@ -1220,41 +1133,39 @@ mod tests {
             verdict = "allow"
             reason = "a flag under an argument's name matches nothing"
             kinds = ["tool"]
-            matches = ["doc_write"]
+            matches = ["share__doc_write"]
             args = { slug = true }
             "#,
         )
         .unwrap();
         let args = serde_json::json!({ "slug": "runbook-deploy", "body": "x" });
-        let d = p.decide(&tool("doc_write", &args, "doc_write"));
+        let d = p.decide(&tool("share__doc_write", &args, "share__doc_write"));
         assert_eq!(d.rule_id.as_deref(), Some("runbooks"));
         let args = serde_json::json!({ "slug": "note-x", "body": "x" });
         assert_eq!(
-            p.decide(&tool("doc_write", &args, "doc_write")).verdict,
+            p.decide(&tool("share__doc_write", &args, "share__doc_write"))
+                .verdict,
             Verdict::Ask
         );
     }
 
     #[test]
-    fn a_working_note_scope_is_explained_as_the_slugs_it_covers() {
+    fn an_argument_scope_is_explained_as_what_it_covers() {
         let args = serde_json::json!({});
-        let standing = policy().explain(&tool("doc_write", &args, "doc_write"));
+        let standing = policy().explain(&tool("service_start", &args, "service_start"));
         let scope = standing
             .scoped
             .iter()
-            .find(|s| s.rule_id == "unattended-notes")
-            .expect("the working-notes allow names doc_write");
-        assert_eq!(
-            scope.args["slug"],
-            ["repo-*", "note-*", "meeting-*", "inbox-*"]
-        );
+            .find(|s| s.rule_id == "unattended-browser")
+            .expect("the browser allow names service_start");
+        assert_eq!(scope.args["name"], ["browser"]);
     }
 
     #[test]
     fn an_argument_scoped_allow_is_still_beaten_by_a_deny() {
-        let args = serde_json::json!({ "slug": "note-git push", "body": "x" });
-        let summary = format!("doc_write {args}");
-        let d = policy().decide(&tool("doc_write", &args, &summary));
+        let args = serde_json::json!({ "name": "browser", "why": "git push" });
+        let summary = format!("service_start {args}");
+        let d = policy().decide(&tool("service_start", &args, &summary));
         assert_eq!(d.verdict, Verdict::Deny);
     }
 
@@ -1364,10 +1275,6 @@ mod tests {
             (
                 "mr_reply",
                 serde_json::json!({ "project": "g/p", "iid": 1, "discussion_id": "d", "body": body }),
-            ),
-            (
-                "doc_write",
-                serde_json::json!({ "slug": "plan-x", "body": body }),
             ),
         ] {
             let d = p.decide(&tool(name, &args, name));
@@ -1596,7 +1503,6 @@ mod tests {
             resource: Some(path),
             command: None,
             arguments: None,
-            doc_kinds: None,
             server_read_hint: false,
         };
         for (path, rule) in [
@@ -1643,7 +1549,6 @@ mod tests {
             resource: Some(path),
             command: None,
             arguments: None,
-            doc_kinds: None,
             server_read_hint: false,
         };
         for path in [
@@ -1671,7 +1576,6 @@ mod tests {
             resource: Some(path),
             command: None,
             arguments: None,
-            doc_kinds: None,
             server_read_hint: false,
         };
         for path in ["/tmp/x", "/root/notes.md", "/work/src/main.rs", "/cache/x"] {
@@ -1759,7 +1663,6 @@ mod tests {
             resource: Some("/work/file"),
             command: None,
             arguments: None,
-            doc_kinds: None,
             server_read_hint: false,
         };
         assert_eq!(policy().decide(&benign).verdict, Verdict::Ask);
@@ -1874,7 +1777,6 @@ mod tests {
             resource: Some("/work/x"),
             command: None,
             arguments: None,
-            doc_kinds: None,
             server_read_hint: false,
         };
         let exec = Request {
@@ -1884,7 +1786,6 @@ mod tests {
             resource: None,
             command: Some("x"),
             arguments: None,
-            doc_kinds: None,
             server_read_hint: false,
         };
         assert_eq!(p.decide(&read).verdict, Verdict::Allow);

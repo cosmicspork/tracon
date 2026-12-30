@@ -44,11 +44,6 @@ pub enum PathKind {
     SecretFile,
     /// A directory of credential files the node reads; as `SecretFile`.
     SecretDir,
-    /// A directory the node writes files into: only the node's own export
-    /// area, or a directory an operator marked for it on the host. Never a
-    /// system directory, the configuration or state directory, a worktree
-    /// root or a package manager's prefix.
-    WriteDir,
     /// A directory under which worktrees are made or accepted. Never `/`, a
     /// system directory or a package manager's prefix, and never the state
     /// or configuration directory or a directory holding either.
@@ -341,22 +336,14 @@ const SHARED: &[KeySpec] = &[
     restart("remote.gateway.channels"),
     restart("remote.gateway.subjects"),
     restart("remote.gateway.max_ttl_secs"),
-    // [docs]
-    live("docs.export_dir").path(PathKind::WriteDir),
-    live("docs.export_channel"),
-    live("docs.export_every_secs"),
-    restart("docs.preview_listen"),
-    restart("docs.preview_url"),
+    // [preview]
+    restart("preview.listen"),
+    restart("preview.url"),
     // [gc]
     live("gc.every_secs"),
     live("gc.archive_ended_after_secs"),
     live("gc.caches"),
     live("gc.builder"),
-    // [[docs.kind]]
-    live("docs.kind.prefix"),
-    live("docs.kind.label"),
-    live("docs.kind.description"),
-    live("docs.kind.working_note"),
     // [metrics]
     restart("metrics.listen"),
     // [sandbox]

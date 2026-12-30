@@ -41,6 +41,9 @@ export function redirect(path: string, search = '', hash = ''): string | null {
   if (path === '/evidence') return `/tasks`
   // Nodes left the rail: its facts sit in Settings › Everywhere beside the members.
   if (path === '/nodes') return `/settings${search}#everywhere`
+  // Shown work opened full size from under Documents, before those left the node.
+  const shown = path.match(/^\/docs\/([^/]+)\/(shown-[^/]+)(?:\/preview)?$/)
+  if (shown) return `/shown/${shown[1]}/${shown[2]}${search}${hash}`
   // A section was only ever a hash, but a path is the obvious thing to type.
   const section = path.match(/^\/settings\/([a-z]+)\/?$/)
   if (section) return `/settings${search}#${SETTINGS_ALIASES[section[1]] ?? section[1]}`
@@ -87,9 +90,8 @@ export function settingsCard(hash: string): string | null {
  * the node's answer and on the fragment, not on the path.
  */
 export type Screen =
-  | { name: 'doc-preview'; channel: string; slug: string }
+  | { name: 'shown-preview'; channel: string; slug: string }
   | { name: 'review' | 'approval' | 'issue-draft' | 'promotion' | 'session' | 'task' | 'plugin'; id: string }
-  | { name: 'doc'; channel: string; slug: string; edit: boolean }
   | {
       name:
         | 'sessions'
@@ -98,7 +100,6 @@ export type Screen =
         | 'usage'
         | 'tasks'
         | 'more'
-        | 'docs'
         | 'memories'
         | 'schedules'
         | 'plugins'
@@ -108,7 +109,7 @@ export type Screen =
 
 /** Every screen's name, so a test can hold the screen audit to all of them. */
 export const SCREENS = Object.keys({
-  'doc-preview': 1,
+  'shown-preview': 1,
   review: 1,
   approval: 1,
   'issue-draft': 1,
@@ -121,8 +122,6 @@ export const SCREENS = Object.keys({
   task: 1,
   tasks: 1,
   more: 1,
-  doc: 1,
-  docs: 1,
   memories: 1,
   schedules: 1,
   plugins: 1,
@@ -133,8 +132,8 @@ export const SCREENS = Object.keys({
 
 export function screenFor(path: string): Screen {
   // First match wins: a session's address also starts with /sessions.
-  const preview = path.match(/^\/docs\/([^/]+)\/([^/]+)\/preview$/)
-  if (preview) return { name: 'doc-preview', channel: preview[1], slug: preview[2] }
+  const preview = path.match(/^\/shown\/([^/]+)\/([^/]+)\/?$/)
+  if (preview) return { name: 'shown-preview', channel: preview[1], slug: preview[2] }
   for (const [prefix, name] of [
     ['reviews', 'review'],
     ['approvals', 'approval'],
@@ -153,9 +152,6 @@ export function screenFor(path: string): Screen {
   if (task) return { name: 'task', id: task[1] }
   if (path === '/tasks') return { name: 'tasks' }
   if (path === '/more') return { name: 'more' }
-  const doc = path.match(/^\/docs\/([^/]+)\/([^/]+)(\/edit)?$/)
-  if (doc) return { name: 'doc', channel: doc[1], slug: doc[2], edit: Boolean(doc[3]) }
-  if (path.startsWith('/docs')) return { name: 'docs' }
   if (path.startsWith('/memories')) return { name: 'memories' }
   if (path === '/schedules') return { name: 'schedules' }
   const plugin = path.match(/^\/plugins\/([^/]+)\/?$/)

@@ -19,7 +19,7 @@ transcript.
 The contract builds on three readers that already exist and does not replace them:
 the [session package](../RECOVERY.md#reading-an-archive-with-nothing-running) (a
 signed candidate JSON, read by `tracon session show`), the signed candidate it
-carries, and [document export](cli.md) (`tracon doc export`, `[docs] export_dir`).
+carries, and [document export](cli.md) (`tracon doc export`).
 Each package the node holds is inside the export, verbatim, as a `transfer` row's
 `package_json`, and `tracon data show` verifies each one as `tracon session show`
 does. `--documents` writes the export's Markdown documents with the same code
@@ -156,7 +156,7 @@ table is always placed on purpose.
    `operator_notification_attempt`, `operator_notification_rate`, `hlc`,
    `sync_schema` (in the header instead).
 3. **Derived data is left out**: `embedding` and its vector tables, rebuilt from
-   documents and memories with `tracon doc reindex`, and the full-text indexes
+   memories with `tracon memory reindex`, and the full-text indexes
    `document_fts` and `memory_fts`, which SQLite keeps from those rows.
 4. **Plugins are left out**: `plugin` rows and plugin directories are programs and
    each plugin's own data, not the node's records.
