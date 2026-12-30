@@ -855,6 +855,12 @@ pub struct McpServer {
     /// Tools refused outright. Deny wins over ask, and ask over allow.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub deny: Vec<String>,
+    /// Let the policy run a tool unasked because the server marks it
+    /// read-only (`readOnlyHint`), as the shipped `configured-server-reads`
+    /// rule does. The hint is the server's own claim, so this is for a
+    /// server the operator trusts; `ask` and `deny` still win.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub trust_read_hints: bool,
     /// How long one call may take. Zero takes the default.
     #[serde(skip_serializing_if = "is_zero")]
     pub timeout_secs: u64,

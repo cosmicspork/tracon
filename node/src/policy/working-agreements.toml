@@ -22,7 +22,7 @@
 # refuses a different bundle under the version it already runs, and offers
 # the shipped one only when its version is higher.
 
-version = 36
+version = 37
 
 # --- 1. The harness and Git's internals stay the node's ---------------------
 # The harness's own configuration is the node's to write, not the session's.
@@ -248,6 +248,19 @@ reason = "Keeping working notes current changes nothing the operator has not agr
 kinds = ["tool"]
 matches = ["doc_write", "doc_edit"]
 args = { slug_working_note = true }
+
+# A tool of an MCP server the operator configured (`[[mcp_server]]`) is asked,
+# since only its name is known here. Where the operator chose to trust what a
+# server says of its own tools (`trust_read_hints = true` on its entry), the
+# ones it marks read-only (`readOnlyHint`) run unattended. Which servers those
+# are is said in the node's configuration, so no server and no tool is named
+# here. The entry's `ask` and `deny` still win.
+[[rule]]
+id = "configured-server-reads"
+verdict = "allow"
+reason = "A read of a server the operator configured and chose to trust changes nothing."
+kinds = ["tool"]
+args = { server_read_hint = true }
 
 # A catalogue service is the operator's image, run beside the session in its
 # network and nowhere else, so the service itself is the authority, by name. A

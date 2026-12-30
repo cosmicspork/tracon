@@ -2210,6 +2210,7 @@ impl Tools {
             command: None,
             arguments: Some(args),
             doc_kinds: Some(&live.docs.kind),
+            server_read_hint: false,
         });
         let decided_by = self.decided_by(&decision);
         let entry = live.plugin.iter().find(|p| p.name == plugin);
@@ -2632,6 +2633,15 @@ impl Tools {
         Some((server.clone(), remote))
     }
 
+    /// Whether the policy may take a server's word that the tool is a read:
+    /// it belongs to an `[[mcp_server]]` whose entry sets `trust_read_hints`,
+    /// and that server's latest listing says so.
+    fn server_read_hint(&self, name: &str) -> bool {
+        let live = self.cfg.live();
+        upstream::server_of(&live.mcp_server, name)
+            .is_some_and(|(server, _)| self.upstream.read_hint(server, name))
+    }
+
     /// The input schema another server gave one of its tools, as offered.
     pub fn upstream_schema(&self, name: &str) -> Option<Value> {
         let live = self.cfg.live();
@@ -2663,6 +2673,7 @@ impl Tools {
                     command: None,
                     arguments: None,
                     doc_kinds: None,
+                    server_read_hint: false,
                 });
                 let decision = upstream::decide(&entry, &tool.name, &policy, policy_decision);
                 json!({
@@ -2723,6 +2734,12 @@ impl Tools {
         }
         if self.upstream.remote_name(&server, name).is_none() {
             self.refresh_upstream(&ctx.node_id, false).await;
+        } else if server.trust_read_hints {
+            // What the server says of the tool decides the call, so it is
+            // what it says now.
+            self.upstream
+                .refresh_one(&server, &self.broker, &ctx.node_id)
+                .await;
         }
         if self.upstream.remote_name(&server, name).is_some() {
             return Ok(());
@@ -3457,6 +3474,7 @@ impl Tools {
                 command: None,
                 arguments: Some(&self.policy_arguments(name, args)),
                 doc_kinds: Some(&live.docs.kind),
+                server_read_hint: self.server_read_hint(name),
             });
             if tool.verdict == Verdict::Deny {
                 return Err(refusal(tool));
@@ -4335,6 +4353,12 @@ impl Tools {
     /// bundle: this node, or the nodes holding the operator key.
     pub(crate) fn policy_note(&self, ctx: &CallContext, name: &str, args: &Value) -> Option<Value> {
         let live = self.cfg.live();
+        // The operator's own entry asks it, whatever any bundle would allow.
+        if self.upstream_tool(name).is_some_and(|(server, remote)| {
+            upstream::Entry::server(&server).setting(&remote) == Some(Verdict::Ask)
+        }) {
+            return None;
+        }
         let found = self.policy.read().shipped_would(&Request {
             channel: &ctx.channel,
             action: name,
@@ -4343,6 +4367,7 @@ impl Tools {
             command: None,
             arguments: Some(&self.policy_arguments(name, args)),
             doc_kinds: Some(&live.docs.kind),
+            server_read_hint: self.server_read_hint(name),
         })?;
         let signs_here = crate::policy::bundle::holds_key();
         let key_holders: Vec<String> = match (signs_here, self.session.get()) {
@@ -5310,6 +5335,7 @@ impl Tools {
             command: None,
             arguments: Some(&self.policy_arguments(name, args)),
             doc_kinds: Some(&live.docs.kind),
+            server_read_hint: self.server_read_hint(name),
         });
         if tool.verdict == Verdict::Deny {
             return tool;
@@ -5437,6 +5463,7 @@ impl Tools {
             command: None,
             arguments: Some(&self.policy_arguments(name, args)),
             doc_kinds: Some(&live.docs.kind),
+            server_read_hint: self.server_read_hint(name),
         });
         if decision.verdict == Verdict::Deny {
             return Err(refusal(decision));
@@ -6970,6 +6997,7 @@ mod tests {
                     command: None,
                     arguments: Some(&none),
                     doc_kinds: None,
+                    server_read_hint: false,
                 });
                 decision.verdict == Verdict::Ask
             })

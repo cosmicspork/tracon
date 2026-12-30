@@ -30,6 +30,12 @@
     return `${Math.floor(secs / 3600)} h ago`
   }
 
+  /** How many tools run unasked only because the server marks them read-only. */
+  function hinted(server: McpServerStatus): string {
+    const n = server.tools.filter((tool) => tool.by_read_hint).length
+    return `its read-only marks are trusted: ${n} tool${n === 1 ? '' : 's'} run${n === 1 ? 's' : ''} because of one`
+  }
+
   const word = { allow: 'Runs', ask: 'Asked', deny: 'Refused' } as const
 
   onMount(() => void load())
@@ -59,6 +65,7 @@
           <div class="qrow-meta">
             <span>{server.channels.length ? `channels: ${server.channels.join(', ')}` : 'serves no channel'}</span>
             <span>{server.remote ? 'offered to remote agents' : 'not offered to remote agents'}</span>
+            {#if server.trust_read_hints}<span>{hinted(server)}</span>{/if}
             {#if server.command}<span>{server.running?.length ? `running for ${server.running.join(', ')}` : 'not running'}</span>{/if}
             {#if server.preview}<span>previews its asked calls</span>{/if}
             {#if server.credential}<span>credential <code>{server.credential}</code></span>{/if}
@@ -76,7 +83,10 @@
               {#each server.tools as tool (tool.name)}
                 <li title={tool.description}>
                   <code>{tool.remote}</code>
-                  <span class="chip {tool.decision}" title={tool.rule_id ?? 'no rule names it'}>{word[tool.decision]}</span>
+                  <span class="answer">
+                    {#if tool.by_read_hint}<span class="dim">marked read-only by the server</span>{/if}
+                    <span class="chip {tool.decision}" title={tool.rule_id ?? 'no rule names it'}>{word[tool.decision]}</span>
+                  </span>
                 </li>
               {/each}
             </ul>
@@ -116,6 +126,14 @@
   .tools code {
     overflow-wrap: anywhere;
     min-width: 0;
+  }
+  .answer {
+    display: flex;
+    align-items: baseline;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 2px 8px;
+    font-size: 0.9em;
   }
   .chip {
     font-size: 0.85em;

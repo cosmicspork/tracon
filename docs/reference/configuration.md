@@ -560,6 +560,11 @@ driver = "podman"                   # after its driver (podman, apple, kubernete
 # ask = ["get_secret"]              # always put to the operator, with the exact arguments
 # deny = ["delete_*"]               # refused. Deny wins over ask, ask over allow; a tool no list names
                                     # is asked unless a policy rule allows `<name>__<tool>` by name
+# trust_read_hints = false          # true lets the policy run a tool no list names unasked because the
+                                    # server marks it read-only (`annotations.readOnlyHint = true`), as the
+                                    # shipped policy does (see "Policy"). The mark is the server's own
+                                    # claim: turn it on for a server you trust. A tool without it is
+                                    # asked, as every one is when the server cannot be listed again
 # timeout_secs = 60                 # how long one call may take
 # remote = false                    # true also offers its tools to agents through a `[remote]` gateway,
                                     # on the channels above, decided by the same lists and policy
@@ -1260,6 +1265,19 @@ what runs unattended is now decided by `node.toml`, which is not signed. An edit
 `node.toml` is already an administrative act, gated by a passkey, so this asks no
 more trust of it than its other keys do. A bundle of your own that keeps slug globs
 is matched exactly as before.
+
+The shipped `configured-server-reads` rule names no tool either. It says
+`args = { server_read_hint = true }`, which matches a call to a tool of an
+`[[mcp_server]]` when the server's entry sets `trust_read_hints = true` and the server's
+latest `tools/list` marks the tool read-only (`annotations.readOnlyHint` is exactly
+`true`). The entry's `deny` and `ask` win over it, and a signed deny over everything. The
+node lists a server again when its listing is five minutes old, before it decides a
+call; a listing that is older, or that the server failed to replace, marks nothing, so
+the call is asked. The trade-off is the same one, and one more: `node.toml` says which
+servers are trusted, and a trusted server says which of its tools are reads, so a server
+that marks a write as a read has it run unasked. Settings → Nodes › MCP servers names
+the tools that run only because of the mark. Only `true` means anything, and a node
+older than the key, or a bundle without the rule, asks.
 
 The shipped bundle lets the boundary do the containing. Inside a session's
 container, reading, editing and running shell commands go unasked: the container

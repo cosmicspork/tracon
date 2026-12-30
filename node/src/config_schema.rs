@@ -259,6 +259,7 @@ const SHARED: &[KeySpec] = &[
     live("mcp_server.allow"),
     live("mcp_server.ask"),
     live("mcp_server.deny"),
+    live("mcp_server.trust_read_hints"),
     live("mcp_server.timeout_secs"),
     live("mcp_server.remote"),
     live("mcp_server.preview"),

@@ -68,6 +68,11 @@ pub struct RemoteTool {
     pub remote: String,
     pub description: String,
     pub input_schema: Value,
+    /// The server marks it read-only: `annotations.readOnlyHint` is exactly
+    /// `true`. Its own claim, which decides something only where the entry
+    /// sets `trust_read_hints`.
+    #[serde(default)]
+    pub read_only: bool,
 }
 
 #[derive(Debug, Default)]
@@ -79,6 +84,17 @@ struct Listing {
     fetched: Option<Instant>,
     tried: Option<Instant>,
     error: Option<String>,
+}
+
+impl Listing {
+    /// See [`Registry::read_hint`].
+    fn trusts_read(&self, server: &McpServer, name: &str) -> bool {
+        server.trust_read_hints
+            && self.fingerprint == fingerprint(server)
+            && self.error.is_none()
+            && self.fetched.is_some_and(|at| at.elapsed() < FRESH_FOR)
+            && self.tools.iter().any(|t| t.name == name && t.read_only)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -487,6 +503,16 @@ impl Registry {
             .map(|t| t.input_schema.clone())
     }
 
+    /// Whether `server` marks the namespaced tool read-only, where its entry
+    /// trusts that. Only its latest listing says so, and only while it is
+    /// fresh: one that is old, or that the server failed to replace, does not.
+    pub fn read_hint(&self, server: &McpServer, name: &str) -> bool {
+        self.listings
+            .read()
+            .get(&server.name)
+            .is_some_and(|listing| listing.trusts_read(server, name))
+    }
+
     /// Why a listing of `server` is unusable, when it is: never fetched, or
     /// its last attempt failed and nothing earlier is held.
     pub fn unavailable(&self, server: &McpServer) -> Option<String> {
@@ -538,40 +564,54 @@ impl Registry {
         });
         self.stdio.retain(servers);
         for server in servers {
-            if !force && !self.stale(server) {
-                continue;
+            if force || self.stale(server) {
+                self.relist(server, broker, node_id).await;
             }
-            let outcome =
-                match tokio::time::timeout(LIST_TIMEOUT, self.list_tools(server, broker, node_id))
-                    .await
-                {
-                    Ok(outcome) => outcome,
-                    Err(_) => Err(format!(
-                        "MCP server {} did not list its tools within {}s",
-                        server.name,
-                        LIST_TIMEOUT.as_secs()
-                    )),
-                };
-            let print = fingerprint(server);
-            let mut listings = self.listings.write();
-            let listing = listings.entry(server.name.clone()).or_default();
-            if listing.fingerprint != print {
-                *listing = Listing {
-                    fingerprint: print,
-                    ..Default::default()
-                };
+        }
+    }
+
+    /// [`Self::refresh`] of `server` alone, when its listing is stale: for a
+    /// call that what it lists now decides.
+    pub async fn refresh_one(&self, server: &McpServer, broker: &SharedBroker, node_id: &str) {
+        let _one = self.refreshing.lock().await;
+        if self.stale(server) {
+            self.relist(server, broker, node_id).await;
+        }
+    }
+
+    async fn relist(&self, server: &McpServer, broker: &SharedBroker, node_id: &str) {
+        let outcome = match tokio::time::timeout(
+            LIST_TIMEOUT,
+            self.list_tools(server, broker, node_id),
+        )
+        .await
+        {
+            Ok(outcome) => outcome,
+            Err(_) => Err(format!(
+                "MCP server {} did not list its tools within {}s",
+                server.name,
+                LIST_TIMEOUT.as_secs()
+            )),
+        };
+        let print = fingerprint(server);
+        let mut listings = self.listings.write();
+        let listing = listings.entry(server.name.clone()).or_default();
+        if listing.fingerprint != print {
+            *listing = Listing {
+                fingerprint: print,
+                ..Default::default()
+            };
+        }
+        listing.tried = Some(Instant::now());
+        match outcome {
+            Ok(tools) => {
+                listing.tools = tools;
+                listing.fetched = Some(Instant::now());
+                listing.error = None;
             }
-            listing.tried = Some(Instant::now());
-            match outcome {
-                Ok(tools) => {
-                    listing.tools = tools;
-                    listing.fetched = Some(Instant::now());
-                    listing.error = None;
-                }
-                Err(error) => {
-                    tracing::warn!(server = %server.name, %error, "could not list an MCP server's tools");
-                    listing.error = Some(error);
-                }
+            Err(error) => {
+                tracing::warn!(server = %server.name, %error, "could not list an MCP server's tools");
+                listing.error = Some(error);
             }
         }
     }
@@ -912,17 +952,27 @@ impl Registry {
                     .unwrap_or_default()
                     .iter()
                     .map(|tool| {
-                        let policy_decision = policy.decide(&crate::policy::Request {
-                            channel,
-                            action: &tool.name,
-                            kind: Some(super::TOOL_KIND),
-                            resource: None,
-                            command: None,
-                            arguments: None,
-                            doc_kinds: None,
-                        });
                         let entry = Entry::server(server);
-                        let decision = decide(&entry, &tool.remote, policy, policy_decision);
+                        let decided = |server_read_hint: bool| {
+                            let policy_decision = policy.decide(&crate::policy::Request {
+                                channel,
+                                action: &tool.name,
+                                kind: Some(super::TOOL_KIND),
+                                resource: None,
+                                command: None,
+                                arguments: None,
+                                doc_kinds: None,
+                                server_read_hint,
+                            });
+                            decide(&entry, &tool.remote, policy, policy_decision)
+                        };
+                        let hinted = listing.is_some_and(|l| l.trusts_read(server, &tool.name));
+                        let decision = decided(hinted);
+                        // Only the hint lets it run: it would be asked if the
+                        // server did not call it a read.
+                        let by_read_hint = hinted
+                            && decision.verdict == Verdict::Allow
+                            && decided(false).verdict != Verdict::Allow;
                         json!({
                             "name": tool.name,
                             "remote": tool.remote,
@@ -930,6 +980,7 @@ impl Registry {
                             "setting": entry.setting(&tool.remote).map(verdict_name),
                             "decision": verdict_name(decision.verdict),
                             "rule_id": decision.rule_id,
+                            "by_read_hint": by_read_hint,
                         })
                     })
                     .collect();
@@ -938,6 +989,7 @@ impl Registry {
                     "url": server.url,
                     "channels": server.channels,
                     "remote": server.remote,
+                    "trust_read_hints": server.trust_read_hints,
                     "credential": server.credential,
                     "headers": server.headers,
                     "preview": server.preview,
@@ -1056,6 +1108,7 @@ fn page_tools(page: &Value) -> Vec<RemoteTool> {
                 remote: tool["name"].as_str()?.to_string(),
                 description: tool["description"].as_str().unwrap_or_default().to_string(),
                 input_schema: input_schema(&tool["inputSchema"]),
+                read_only: tool["annotations"]["readOnlyHint"] == json!(true),
             })
         })
         .collect()
@@ -1446,6 +1499,50 @@ mod tests {
         };
         assert!(matches!(missing, Failure::Rpc { code: -32601, .. }));
         assert_eq!(missing.describe("plugin x"), "plugin x: method not found");
+    }
+
+    #[test]
+    fn a_read_only_mark_counts_only_from_a_fresh_listing_of_a_trusted_server() {
+        let trusted = McpServer {
+            trust_read_hints: true,
+            ..server()
+        };
+        let tools = page_tools(&json!({ "tools": [
+            { "name": "get", "annotations": { "readOnlyHint": true } },
+            { "name": "put", "annotations": { "readOnlyHint": 1 } },
+            { "name": "plain" },
+        ] }))
+        .into_iter()
+        .map(|t| RemoteTool {
+            name: namespaced("linear", &t.remote).unwrap(),
+            ..t
+        })
+        .collect();
+        let mut listing = Listing {
+            fingerprint: fingerprint(&trusted),
+            tools,
+            fetched: Some(Instant::now()),
+            ..Default::default()
+        };
+        assert!(listing.trusts_read(&trusted, "linear__get"));
+        assert!(!listing.trusts_read(&trusted, "linear__put"));
+        assert!(!listing.trusts_read(&trusted, "linear__plain"));
+        assert!(!listing.trusts_read(&server(), "linear__get"));
+        let moved = McpServer {
+            url: "http://127.0.0.1:2/mcp".into(),
+            ..trusted.clone()
+        };
+        assert!(!listing.trusts_read(&moved, "linear__get"));
+        listing.error = Some("it did not answer".into());
+        assert!(!listing.trusts_read(&trusted, "linear__get"));
+        listing.error = None;
+        listing.fetched = None;
+        assert!(!listing.trusts_read(&trusted, "linear__get"));
+        // A machine up for less than this cannot name the instant.
+        if let Some(old) = Instant::now().checked_sub(FRESH_FOR) {
+            listing.fetched = Some(old);
+            assert!(!listing.trusts_read(&trusted, "linear__get"));
+        }
     }
 
     #[test]

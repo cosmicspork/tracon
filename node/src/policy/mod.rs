@@ -51,6 +51,10 @@ pub struct Rule {
     /// whose `slug` classifies to a document kind the node's configuration
     /// marks `working_note` (`[[docs.kind]]`), so which documents are working
     /// notes is said once, where the kinds are.
+    ///
+    /// Another is `server_read_hint = true`: it matches a call to a tool of a
+    /// configured `[[mcp_server]]` whose entry sets `trust_read_hints` and
+    /// whose server marks the tool read-only ([`Request::server_read_hint`]).
     #[serde(default)]
     pub args: std::collections::BTreeMap<String, ArgMatch>,
     /// Channels this applies to. Empty means every channel.
@@ -60,7 +64,7 @@ pub struct Rule {
 
 /// What a rule's `args` entry holds: globs one of which the argument must
 /// match, or, for [`SLUG_WORKING_NOTE`], whether the slug must be a working
-/// note.
+/// note, or, for [`SERVER_READ_HINT`], `true`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum ArgMatch {
@@ -71,6 +75,10 @@ pub enum ArgMatch {
 /// The `args` key that matches a document's slug by its kind's
 /// `working_note`, not by globs.
 pub const SLUG_WORKING_NOTE: &str = "slug_working_note";
+
+/// The `args` key that matches a tool of a configured MCP server by what the
+/// server says of it, where the operator chose to trust that.
+pub const SERVER_READ_HINT: &str = "server_read_hint";
 
 impl ArgMatch {
     /// Whether the request's arguments satisfy this entry under `key`. A
@@ -92,6 +100,10 @@ impl ArgMatch {
                     _ => false,
                 }
             }
+            // Only `true` says anything: `false` would match every other tool
+            // there is, which nobody means by it.
+            (SERVER_READ_HINT, ArgMatch::Flag(want)) => *want && req.server_read_hint,
+            (SERVER_READ_HINT, ArgMatch::Globs(_)) => false,
             (SLUG_WORKING_NOTE, ArgMatch::Globs(_)) | (_, ArgMatch::Flag(_)) => false,
             (_, ArgMatch::Globs(globs)) => {
                 value(key).is_some_and(|v| globs.iter().any(|g| glob(g, v)))
@@ -177,6 +189,11 @@ impl Rule {
             return false;
         }
         if !self.kinds.is_empty() && !self.kinds.iter().any(|k| Some(k.as_str()) == req.kind) {
+            return false;
+        }
+        // Not about this call at all: the rule names no tool, only the ones a
+        // trusted server marks read-only.
+        if self.args.contains_key(SERVER_READ_HINT) && !req.server_read_hint {
             return false;
         }
         self.matches.is_empty()
@@ -468,6 +485,11 @@ pub struct Request<'a> {
     /// The node's configured document kinds, which `slug_working_note`
     /// classifies a slug by. `None` where no document is in question.
     pub doc_kinds: Option<&'a [crate::config::DocKind]>,
+    /// The tool is a configured `[[mcp_server]]`'s, its entry sets
+    /// `trust_read_hints`, and the server's latest listing marks it
+    /// read-only (`mcp::upstream::Registry::read_hint`). What
+    /// `server_read_hint` matches.
+    pub server_read_hint: bool,
 }
 
 /// The narrative fields of a call: text it carries, not an action it takes. A
@@ -902,6 +924,7 @@ mod tests {
             command: Some(command),
             arguments: None,
             doc_kinds: None,
+            server_read_hint: false,
         }
     }
 
@@ -914,6 +937,7 @@ mod tests {
             command: None,
             arguments: Some(args),
             doc_kinds: Some(default_kinds()),
+            server_read_hint: false,
         }
     }
 
@@ -1089,8 +1113,8 @@ mod tests {
         assert_eq!(
             (policy().version, sha.as_str()),
             (
-                36,
-                "32e172f089ea841a898506d061c9733ed4adff5d6195b1f21512bd86c4360fba"
+                37,
+                "845f9690b77bfd21f6261ea8c1849d9350f0d2b44771503e3f9c3da0e44bb1e5"
             ),
             "working-agreements.toml changed: raise its version and pin the new hash"
         );
@@ -1114,6 +1138,37 @@ mod tests {
         for name in ["check_run_status", "check_run_cancel"] {
             let d = p.decide(&tool(name, &args, name));
             assert_eq!(d.verdict, Verdict::Allow, "{name}: {:?}", d.rule_id);
+        }
+    }
+
+    #[test]
+    fn a_trusted_servers_read_is_allowed_and_only_true_means_anything() {
+        let args = serde_json::json!({});
+        let call = |hint: bool| Request {
+            server_read_hint: hint,
+            ..tool("share__doc_read", &args, "")
+        };
+        let policy = policy();
+        let read = policy.decide(&call(true));
+        assert_eq!(read.verdict, Verdict::Allow);
+        assert_eq!(read.rule_id.as_deref(), Some("configured-server-reads"));
+        assert_eq!(policy.decide(&call(false)).verdict, Verdict::Ask);
+        // It names no tool, so it does not explain why another is asked.
+        assert!(policy
+            .explain(&call(false))
+            .scoped
+            .iter()
+            .all(|s| s.rule_id != "configured-server-reads"));
+
+        for args in ["server_read_hint = false", "server_read_hint = [\"*\"]"] {
+            let odd: Policy = toml::from_str(&format!(
+                "version = 1\n[[rule]]\nid = \"odd\"\nverdict = \"allow\"\nreason = \"r\"\n\
+                 kinds = [\"tool\"]\nargs = {{ {args} }}\n"
+            ))
+            .unwrap();
+            for hint in [true, false] {
+                assert_eq!(odd.decide(&call(hint)).verdict, Verdict::Ask, "{args}");
+            }
         }
     }
 
@@ -1542,6 +1597,7 @@ mod tests {
             command: None,
             arguments: None,
             doc_kinds: None,
+            server_read_hint: false,
         };
         for (path, rule) in [
             ("/work/.claude/settings.json", "harness-settings"),
@@ -1588,6 +1644,7 @@ mod tests {
             command: None,
             arguments: None,
             doc_kinds: None,
+            server_read_hint: false,
         };
         for path in [
             "/tmp/x",
@@ -1615,6 +1672,7 @@ mod tests {
             command: None,
             arguments: None,
             doc_kinds: None,
+            server_read_hint: false,
         };
         for path in ["/tmp/x", "/root/notes.md", "/work/src/main.rs", "/cache/x"] {
             let d = policy().decide(&write(path));
@@ -1702,6 +1760,7 @@ mod tests {
             command: None,
             arguments: None,
             doc_kinds: None,
+            server_read_hint: false,
         };
         assert_eq!(policy().decide(&benign).verdict, Verdict::Ask);
 
@@ -1816,6 +1875,7 @@ mod tests {
             command: None,
             arguments: None,
             doc_kinds: None,
+            server_read_hint: false,
         };
         let exec = Request {
             channel: "work",
@@ -1825,6 +1885,7 @@ mod tests {
             command: Some("x"),
             arguments: None,
             doc_kinds: None,
+            server_read_hint: false,
         };
         assert_eq!(p.decide(&read).verdict, Verdict::Allow);
         assert_eq!(p.decide(&exec).verdict, Verdict::Ask);

@@ -1800,7 +1800,7 @@ export interface PolicyRule {
   kinds: string[]
   channels: string[]
   matches: string[]
-  /** Globs per argument, or `slug_working_note = true`. */
+  /** Globs per argument, or `slug_working_note = true` or `server_read_hint = true`. */
   args: Record<string, string[] | boolean>
 }
 
@@ -2518,6 +2518,8 @@ export interface McpServerTool {
   /** How a call to it is answered now, policy included. */
   decision: 'allow' | 'ask' | 'deny'
   rule_id: string | null
+  /** It runs unasked only because the server marks it read-only. */
+  by_read_hint?: boolean
 }
 
 /** One plugin process, on one channel, as the node's supervisor sees it. */
@@ -2637,6 +2639,8 @@ export interface McpServerStatus {
   channels: string[]
   /** Whether agents through a `[remote]` gateway are offered its tools. */
   remote?: boolean
+  /** Whether the policy may take the server's word that a tool is a read. */
+  trust_read_hints?: boolean
   credential: string | null
   /** Header name to the credential sent in it, beside `credential`. */
   headers?: Record<string, string>

@@ -1969,6 +1969,7 @@ impl Supervisor {
             command: request.command.as_deref(),
             arguments: None,
             doc_kinds: None,
+            server_read_hint: false,
         };
         let mut decision = self.policy.read().decide(&subject);
         let grant = crate::policy::session_grant(&subject);
