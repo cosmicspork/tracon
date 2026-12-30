@@ -472,17 +472,18 @@ fn sign_in_push_due(last: Option<(i64, usize)>, count: usize, now: i64) -> bool 
 
 impl Notifier {
     /// Whether `approval` is a plugin tool's call whose `[[plugin]]` entry
-    /// requires a shown preview before it may be allowed (the default).
+    /// requires a shown preview before it may be allowed (the default), or a
+    /// call to a tool of an `[[mcp_server]]` whose entry turns previews on.
     fn needs_preview(&self, approval: &crate::store::approvals::ApprovalRow) -> bool {
+        let live = self.cfg.live();
         let Ok(Some(_)) = self.store.approval_plugin_digest(&approval.id) else {
-            return false;
+            return crate::mcp::upstream::server_of(&live.mcp_server, &approval.tool)
+                .is_some_and(|(server, _)| server.preview);
         };
         let Some((plugin, _)) = approval.tool.split_once(crate::mcp::upstream::SEPARATOR) else {
             return false;
         };
-        self.cfg
-            .live()
-            .plugin
+        live.plugin
             .iter()
             .find(|e| e.name == plugin)
             .is_none_or(|e| e.require_preview)

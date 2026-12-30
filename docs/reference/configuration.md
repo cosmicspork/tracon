@@ -568,6 +568,10 @@ driver = "podman"                   # after its driver (podman, apple, kubernete
 # timeout_secs = 60                 # how long one call may take
 # remote = false                    # true also offers its tools to agents through a `[remote]` gateway,
                                     # on the channels above, decided by the same lists and policy
+# preview = false                   # true asks the server what a call would do (`tracon/preview`) when
+                                    # its card opens, shows the answer, and holds Allow until it was
+                                    # shown. For a server that implements it; see
+                                    # [An MCP server's previews](plugins.md#an-mcp-servers-previews)
 
 # [[provider_cli]]                  # a provider's command-line tool the node runs on its own host for
                                     # an agent (`provider_cli_run`), which names only the tool and its

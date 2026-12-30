@@ -44,6 +44,7 @@
     itemSections,
     outcome,
     pluginRows,
+    previewedBy,
     previewHash,
     previewOutdated,
     problemsByField,
@@ -241,8 +242,10 @@
 
   // ---- a plugin's call, or a card a plugin raised ---------------------------
 
-  /** A plugin's page: its head in words, the changes in place, and no arguments form. */
-  const pluginPage = $derived(!!details && (!!details.plugin || !!card))
+  /** Who previews the call: its plugin, or the MCP server that does. */
+  const previewer = $derived(details ? previewedBy(details) : null)
+  /** A plugin's page, or a previewing server's: its head in words, the changes in place, and no arguments form. */
+  const pluginPage = $derived(!!details && (!!previewer || !!card))
   /** The preview the page shows: the current one while it waits, the one answered once decided. */
   const shownPreview = $derived.by(() => {
     if (!details) return null
@@ -252,7 +255,7 @@
   const previewChanges = $derived(parseChanges(shownPreview?.changes))
   const previewTable = $derived(parseTable(shownPreview?.table))
   /** A statement a plugin runs (sql-review): drawn as the statement and the rows it changes. */
-  const statement = $derived(details?.plugin && typeof original.sql === 'string' ? original.sql : null)
+  const statement = $derived(previewer && typeof original.sql === 'string' ? original.sql : null)
   const target = $derived(pluginTarget(original))
   /** What the operator may edit in place: what the call does not lock, and is text. */
   const editable = $derived(
@@ -743,7 +746,7 @@
         {#if previewError}
           <strong>Your edit could not be previewed</strong> · {previewError}. Allow waits for a preview of it.
         {:else if outdated}
-          <strong>Previewing your edit</strong> · {details.plugin?.name ?? 'the plugin'} is checking the changed {changedNames}
+          <strong>Previewing your edit</strong> · {previewer?.name ?? 'the plugin'} is checking the changed {changedNames}
           against {target ?? 'what it names'}. Allow waits for it.
         {:else}
           <strong>Reading what your edit lends</strong> · Allow waits for it.
@@ -752,7 +755,7 @@
     {/if}
     {#if pending && details.preview?.status === 'refused'}
       <Banner tone="crit" icon={ICON.failed} role="alert">
-        <strong>{details.plugin?.name ?? 'The plugin'} refused the preview</strong> · {details.preview.error}.
+        <strong>{previewer?.name ?? 'The plugin'} refused the preview</strong> · {details.preview.error}.
         {allow.why ? 'You can still reject it or ask for changes.' : 'You can still decide.'}
       </Banner>
     {/if}
@@ -808,7 +811,7 @@
           {/if}
         {/if}
         <p class="noteline">
-          The statement is locked. To change it, ask for changes and the agent writes another; {details.plugin?.name} previews
+          The statement is locked. To change it, ask for changes and the agent writes another; {previewer?.name} previews
           it again.
         </p>
       </section>
@@ -874,6 +877,11 @@
         {#if shownPreview}Shown as <a href="/plugins/{details.plugin.name}">{details.plugin.name}</a> {details.plugin.version} previewed
           it{:else}<a href="/plugins/{details.plugin.name}">{details.plugin.name}</a> {details.plugin.version} has not previewed this call;
           these are its arguments as they will be sent{/if}{editable.size
+          ? '. Locked arguments, such as what it acts on, are not editable; ask for changes instead.'
+          : '.'}
+      {:else if previewer && statement === null}
+        {#if shownPreview}Shown as MCP server {previewer.name} previewed it{:else}MCP server {previewer.name} has not previewed
+          this call; these are its arguments as they will be sent{/if}{editable.size
           ? '. Locked arguments, such as what it acts on, are not editable; ask for changes instead.'
           : '.'}
       {/if}

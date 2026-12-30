@@ -67,6 +67,7 @@
             <span>{server.remote ? 'offered to remote agents' : 'not offered to remote agents'}</span>
             {#if server.trust_read_hints}<span>{hinted(server)}</span>{/if}
             {#if server.command}<span>{server.running?.length ? `running for ${server.running.join(', ')}` : 'not running'}</span>{/if}
+            {#if server.preview}<span>previews its asked calls</span>{/if}
             {#if server.credential}<span>credential <code>{server.credential}</code></span>{/if}
             {#each Object.entries(server.headers ?? {}) as [header, credential] (header)}<span>{header} from <code>{credential}</code></span>{/each}
             {#if server.listed}<span>{server.tools.length} tool{server.tools.length === 1 ? '' : 's'}, listed {age(server.listed_secs_ago)}</span>{/if}

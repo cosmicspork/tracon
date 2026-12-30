@@ -874,6 +874,12 @@ pub struct McpServer {
     /// bound to the calling channel too.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub headers: std::collections::BTreeMap<String, String>,
+    /// Ask the server for `tracon/preview` when a card for one of its tools
+    /// opens, show what it answers, and allow the call only once it was
+    /// shown, as a plugin's. Off, the card shows the arguments and the
+    /// server is never sent that method.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub preview: bool,
 }
 
 impl McpServer {

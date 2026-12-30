@@ -38,13 +38,14 @@ An `[[mcp_server]]` entry is the other way to add tools. Choose between them lik
 | How it is added | A config entry | A config entry naming a program the path guard allows (no shell, interpreter or package runner) | An install card naming a release by digest |
 | Credentials | One credential, sent as a header (`TOKEN`) on every request | One env credential, as the process's environment; the process is stopped when the channel's binding changes | Any declared credentials, lent per call in a signed context; some only on approval |
 | Who is calling | Unknown to the server | Unknown to the server | Signed: operator or agent, session, harness, channel, approval |
-| Approval cards | Generic | Generic | Generic, plus the plugin's own preview, staleness enforced at dispatch, and formats it renders |
+| Approval cards | Generic, or the server's own preview with `preview = true` | The same | Generic, plus the plugin's own preview, staleness enforced at dispatch, and formats it renders |
 
 Write an `[[mcp_server]]` when the tools already live behind a hosted MCP endpoint, or a
 program on the node's machine already serves them over stdio,
 and nothing about the caller or the approval matters to the server. Write a plugin when
-the server holds credentials it should not keep, when a write should be applied only
-against what the operator saw, or when you want the node to supervise the process.
+the server holds credentials it should not keep, when it needs to know who is calling or
+be sure the operator approved the call, or when you want the node to supervise the
+process.
 
 ### Three modes, one binary
 
@@ -878,6 +879,44 @@ The card also pins the build: when a call is asked, the node records the archive
 of the active build, and the card describes that build. If the plugin is updated or
 rolled back while the card waits, allowing it runs nothing and lends nothing; the
 approval fails and the agent calls again on the new build.
+
+### An MCP server's previews
+
+An MCP server can preview its calls with the same method. It is asked only where its
+`[[mcp_server]]` entry says `preview = true`; without that the card shows the exact
+arguments and the method is never sent. With it, when a card for one of its tools opens,
+the node sends, over the connection and with the credentials of a call:
+
+```json
+{ "jsonrpc": "2.0", "id": 7, "method": "tracon/preview",
+  "params": { "name": "update", "arguments": { … } } }
+```
+
+`name` is the server's own tool name. There is no `_meta.tracon`: a server is told neither
+who is calling nor which approval it is. The answer is the one [above](#traconpreview),
+with the same limits, and the [shapes the node checks](https://github.com/cosmicspork/tracon/blob/main/node/tests/fixtures/plugin_contract/preview_shapes.json)
+are the same. A `changes` entry in a `format` that is not Markdown is shown as source. The
+node waits at most 15 seconds, or the entry's `timeout_secs` if that is shorter, starting a
+stdio server included.
+
+Allow then always needs a shown preview, `previewable: false` included, so implement the
+method for every tool that can be asked. A refusal, an error, a timeout or `-32601` holds
+Allow and the card says why; Reject and Request changes stay open. An operator who does not
+want that leaves `preview` off.
+
+The approved `tools/call` carries the token as `params._meta.tracon.preview_token`:
+
+```json
+{ "method": "tools/call",
+  "params": { "name": "update", "arguments": { … },
+              "_meta": { "tracon": { "preview_token": "…" } } } }
+```
+
+Apply against it as a plugin does: if what it names has moved, change nothing and answer a
+JSON-RPC error whose `data` is `{"stale": true}`. The node also previews once more on Allow,
+and a different token refuses the Allow and reloads the card. The token is not signed, so it
+says what was read, not that anyone approved the call. A call that runs unasked has no
+preview and carries no token.
 
 ### Formats: `x-tracon-format` and `tracon/format/convert`
 

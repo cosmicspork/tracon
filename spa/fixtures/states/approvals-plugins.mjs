@@ -9,6 +9,7 @@ const ID = {
   update: '0199f2e1-1a2b-7c3d-8e4f-5a6b7c8d9e01',
   sql: '0199f2e2-2b3c-7d4e-9f50-6b7c8d9e0f12',
   card: '0199f2e3-3c4d-7e5f-a061-7c8d9e0f1a23',
+  server: '0199f2e4-4d5e-7f60-b172-8d9e0f1a2b34',
 }
 
 const sorted = (o) => Object.fromEntries(Object.entries(o).sort(([a], [b]) => a.localeCompare(b)))
@@ -262,6 +263,53 @@ const editCard = approval(
 editCard.approval.title = 'hoja: Edit a project record'
 editCard.approval.lane = null
 
+// ---- share__doc_edit: an MCP server whose entry says `preview = true` ------
+
+const serverEdit = approval(
+  ID.server,
+  'share__doc_edit',
+  { slug: 'runbook-backups', edits: [{ old: 'every night', new: 'every hour' }], title: 'Backups, hourly' },
+  {
+    input_schema: sorted({
+      type: 'object',
+      properties: {
+        slug: { type: 'string', description: 'Which document.' },
+        title: { type: 'string', description: 'A new title.' },
+        edits: { type: 'array', items: { type: 'object' }, description: 'Replacements.' },
+      },
+      required: ['slug', 'edits'],
+    }),
+    plugin: null,
+    server: { name: 'share', tool: 'doc_edit' },
+    preview: {
+      status: 'shown',
+      previewable: true,
+      summary: 'edit runbook-backups (revision 14)',
+      body: '```diff\n- The database is backed up every night.\n+ The database is backed up every hour.\n```\n',
+      changes: [
+        { field: 'title', kind: 'text', before: 'Backups', after: 'Backups, hourly', argument: 'title' },
+        {
+          field: 'body',
+          kind: 'prose',
+          before: 'The database is backed up every night.\n\nRestore from the newest copy.',
+          after: 'The database is backed up every hour.\n\nRestore from the newest copy.',
+        },
+      ],
+      token_sha256: '3e5a7b9d1f2c4e6a8b0d2f4c6e8a0b1d3f5c7e9a1b3d5f7c9e1a3b5d7f9c1e2a',
+    },
+  },
+)
+serverEdit.approval.title = 'share: doc_edit · edit runbook-backups (revision 14)'
+
+/** The same call when the server has no preview of it: Allow is held. */
+const serverUnpreviewed = {
+  ...serverEdit,
+  approval: { ...serverEdit.approval, title: `share__doc_edit ${serverEdit.approval.arguments}` },
+  preview: { status: 'refused', error: 'MCP server share did not answer tracon/preview within 15s' },
+  allow_blocked:
+    'share offered no preview of this call; allow without one by setting `preview = false` under `[[mcp_server]] name = "share"`',
+}
+
 const at = (id, body, { api = {}, ...rest }) => ({
   area: 'approvals',
   route: `/approvals/${id}`,
@@ -375,6 +423,16 @@ export default [
     id: 'approvals-plugin-sql-table',
     title: 'sql-review write: a preview with a structured table',
     note: 'Each changed column says its value after the statement, and each of its cells shows the change.',
+    sizes: ['desktop'],
+  }),
+  at(ID.server, serverEdit, {
+    id: 'approvals-server-preview',
+    title: 'MCP server call: previewed by the server',
+    note: 'Laid out as a plugin call is: the fields it changes, the title editable in place. The server is named, with no build and no plugin page to link.',
+  }),
+  at(ID.server, serverUnpreviewed, {
+    id: 'approvals-server-no-preview',
+    title: 'MCP server call: no preview, so Allow is held',
     sizes: ['desktop'],
   }),
   at(ID.card, card, {

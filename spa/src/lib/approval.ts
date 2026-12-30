@@ -103,8 +103,9 @@ export interface ApprovalDetails {
    */
   memory?: ReplacedMemory | null
   /**
-   * What a plugin's tool would do, in the plugin's own words, asked when
-   * the page opened. Absent for any other tool, and for a plugin that has
+   * What a plugin's tool, or a tool of a server that previews its calls
+   * (`server`), would do, in its own words, asked when the page opened.
+   * Absent for any other tool, and for a plugin that has
    * no previews: the generic card.
    */
   preview?: PluginPreview
@@ -126,6 +127,17 @@ export interface ApprovalDetails {
    * and what an approved run is lent. Null for any other tool.
    */
   plugin?: PluginContext | null
+  /**
+   * For a tool of an `[[mcp_server]]` whose entry says `preview = true`: the
+   * server that previews the call, and its own name for the tool. Null for
+   * any other tool.
+   */
+  server?: { name: string; tool: string } | null
+}
+
+/** Who previews the call: a plugin, or an MCP server the operator turned previews on for. */
+export function previewedBy(details: Pick<ApprovalDetails, 'plugin' | 'server'>): { name: string; tool: string } | null {
+  return details.plugin ?? details.server ?? null
 }
 
 export interface PluginContext {

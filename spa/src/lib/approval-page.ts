@@ -5,7 +5,7 @@
 // draws them.
 
 import { wordCounts, wordDiff, type WordPart } from '@tracon/ui/word-diff'
-import type { ApprovalDetails } from './approval'
+import { previewedBy, type ApprovalDetails } from './approval'
 import { nameOf } from './names'
 import { diffLines as diffTextLines } from './text-diff'
 import type { PluginCard } from './plugin-card'
@@ -158,13 +158,13 @@ export interface HeadTitle {
  * node's bounded first line. A card a plugin raised: its own title.
  */
 export function headTitle(
-  details: Pick<ApprovalDetails, 'approval' | 'plugin' | 'preview'>,
+  details: Pick<ApprovalDetails, 'approval' | 'plugin' | 'server' | 'preview'>,
   args: Record<string, unknown>,
   card: PluginCard | null,
   changes: PreviewChange[] | null,
 ): HeadTitle {
   if (card) return { subject: null, text: card.title || details.approval.title }
-  const p = details.plugin
+  const p = previewedBy(details)
   if (!p) return { subject: null, text: details.approval.title }
   const subject = pluginTarget(args)
   const summaryChange = changes?.find((c) => c.field === 'summary' && c.kind === 'text')
@@ -202,7 +202,7 @@ export function agentOf(
 
 /** The meta line under the title: plugin and build, tool, agent, channel; the id is drawn after it. */
 export function metaParts(
-  details: Pick<ApprovalDetails, 'approval' | 'lane' | 'plugin'>,
+  details: Pick<ApprovalDetails, 'approval' | 'lane' | 'plugin' | 'server'>,
   card: PluginCard | null,
 ): string[] {
   const a = details.approval
@@ -211,7 +211,9 @@ export function metaParts(
     ? [`${card.plugin}${card.version ? ` ${card.version}` : ''}`, 'raised by the plugin']
     : p
       ? [`${p.name} ${p.version}`, p.tool]
-      : [a.tool]
+      : details.server
+        ? [`MCP server ${details.server.name}`, details.server.tool]
+        : [a.tool]
   return [...head, agentOf(details, card), a.channel]
 }
 
@@ -232,7 +234,7 @@ export function cardWording(card: PluginCard): string | null {
  * runs nothing on the node; a grant grants.
  */
 export function allowSentence(
-  details: Pick<ApprovalDetails, 'plugin' | 'preview' | 'options'>,
+  details: Pick<ApprovalDetails, 'plugin' | 'server' | 'preview' | 'options'>,
   args: Record<string, unknown>,
   card: PluginCard | null,
   grant: boolean,
@@ -245,6 +247,13 @@ export function allowSentence(
   }
   if (grant) return [{ text: 'Allowing grants it.' }]
   const p = details.plugin
+  if (!p && details.server) {
+    const words: Words = [{ text: 'Allowing makes this call to ' }, { text: details.server.name, bold: true }, { text: '.' }]
+    if (details.preview?.status === 'shown' && details.preview.token_sha256) {
+      words.push({ text: ' If what it changes moves first, it is refused.' })
+    }
+    return words
+  }
   if (!p) return [{ text: 'Allowing runs it.' }]
   const target = pluginTarget(args)
   const preview = details.preview?.status === 'shown' ? details.preview : null

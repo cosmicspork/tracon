@@ -612,6 +612,9 @@ async fn notes_server() -> String {
                 "type": "text",
                 "text": format!("ran {}", msg["params"]["name"].as_str().unwrap()),
             }] }),
+            "tracon/preview" => json!({
+                "previewable": true, "summary": "adds a note", "body": "+ note", "token": "v1",
+            }),
             _ => return StatusCode::ACCEPTED.into_response(),
         };
         Json(json!({ "jsonrpc": "2.0", "id": msg["id"], "result": result })).into_response()
@@ -761,6 +764,29 @@ async fn a_signed_denial_wins_over_an_mcp_servers_allow_for_a_remote_agent() {
     let (err, out) = outcome(&v);
     assert!(err && out.to_string().contains("no-dropping"), "{out}");
     assert!(h.store.open_permission_views().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_remote_agents_call_to_an_mcp_server_is_previewed_on_its_card() {
+    state::isolate();
+    let mut cfg = servers(&notes_server().await);
+    cfg.mcp_server[0].preview = true;
+    let h = harness_with(cfg).await;
+    let (_, v) = mcp_as(&h, "ana", CHANNEL, tool_call("open__add_note", json!({}))).await;
+    let id = outcome(&v).1["approval_id"].as_str().unwrap().to_string();
+    let path = format!("/api/permissions/{id}/answer");
+    let allow = Some(json!({ "option_id": "allow_once" }));
+    let (status, v) = call(&h.operator, "POST", &path, allow.clone()).await;
+    assert_ne!(status, StatusCode::OK, "{v}");
+    let (status, card) = call(&h.operator, "GET", &format!("/api/approvals/{id}"), None).await;
+    assert_eq!(status, StatusCode::OK, "{card}");
+    assert_eq!(card["preview"]["body"], "+ note", "{card}");
+    assert_eq!(
+        card["server"],
+        json!({ "name": "open", "tool": "add_note" })
+    );
+    let (status, v) = call(&h.operator, "POST", &path, allow).await;
+    assert_eq!(status, StatusCode::OK, "{v}");
 }
 
 #[tokio::test]
