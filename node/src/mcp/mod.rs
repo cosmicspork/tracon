@@ -702,7 +702,7 @@ impl Audience {
             ),
             Self::Remote => format!(
                 "{name} is not offered to a remote agent: an agent off the node's host reads \
-                 and writes the channel's issues, work items, documents, memories and plugins, and \
+                 and writes the channel's issues, work items, memories and plugins, and \
                  the MCP servers whose [[mcp_server]] entry says remote = true; nothing that \
                  manages the node, its sessions, reviews or checks"
             ),
@@ -723,10 +723,6 @@ impl Tools {
         memory::RECALL,
         memory::RETAIN,
         memory::AMEND,
-        docs::DOC_READ,
-        docs::DOC_SEARCH,
-        docs::DOC_WRITE,
-        docs::DOC_EDIT,
         operator::ASK,
         operator::QUESTION_STATUS,
         operator::NOTIFY,
@@ -787,8 +783,6 @@ impl Tools {
     /// undone.
     pub const REVIEW_TOOLS: &'static [&'static str] = &[
         memory::RECALL,
-        docs::DOC_READ,
-        docs::DOC_SEARCH,
         // The item under review and its neighbours, read-only.
         work::WORK_LIST,
         work::WORK_SHOW,
@@ -825,12 +819,6 @@ impl Tools {
         memory::RECALL,
         memory::RETAIN,
         memory::AMEND,
-        docs::DOC_READ,
-        docs::DOC_SEARCH,
-        docs::DOC_WRITE,
-        docs::DOC_EDIT,
-        docs::DOC_ARCHIVE,
-        docs::DOC_DELETE,
         work::WORK_READY,
         work::WORK_DISCOVER,
         work::WORK_LIST,
@@ -893,13 +881,7 @@ impl Tools {
     pub fn always_loaded(phase: crate::session::Phase) -> &'static [&'static str] {
         use crate::session::Phase;
         match phase {
-            Phase::Plan => &[
-                plan::WRITE,
-                docs::DOC_READ,
-                memory::RECALL,
-                memory::RETAIN,
-                operator::ASK,
-            ],
+            Phase::Plan => &[plan::WRITE, memory::RECALL, memory::RETAIN, operator::ASK],
             Phase::Execute => &[
                 review::SUBMIT,
                 review::STATUS,
@@ -940,18 +922,13 @@ impl Tools {
     /// What an agent through a `[remote]` gateway is offered, besides the
     /// tools of the channel's plugins and of each `[[mcp_server]]` with
     /// `remote = true`: the channel's content, read and written as
-    /// the policy decides. Issues on the forge, documents (not deleted or
-    /// archived), memories, the channel's work items (read, filed and edited,
+    /// the policy decides. Issues on the forge, memories, the channel's work items (read, filed and edited,
     /// never closed or deleted), and how a call the policy asked about came
     /// out.
     /// Nothing that touches the node's host (a worktree, a check run, a
     /// provider's CLI), starts or directs work on the node (sessions,
     /// reviews, setup), or reads the forge's CI.
     pub const REMOTE_TOOLS: &'static [&'static str] = &[
-        docs::DOC_READ,
-        docs::DOC_SEARCH,
-        docs::DOC_WRITE,
-        docs::DOC_EDIT,
         memory::RECALL,
         memory::RETAIN,
         memory::AMEND,
@@ -1040,11 +1017,10 @@ impl Tools {
             if self.cfg.external.check_run {
                 out.extend(check_run::definitions());
             }
-            // Memory and documents need no credential either: the corpus is
-            // the node's own, and reading it is what every session starts by
-            // doing. This means every session gets an MCP server.
+            // Memory needs no credential either: it is the node's own, and
+            // reading it is what every session starts by doing. This means
+            // every session gets an MCP server.
             out.extend(memory::definitions());
-            out.extend(docs::definitions(&self.cfg.live().docs.kind));
             // These are intervention-only: asking, pinging, and drafting a
             // report do not touch a credential or widen a tool policy.
             out.extend(operator::definitions());
@@ -2209,7 +2185,6 @@ impl Tools {
             resource: None,
             command: None,
             arguments: Some(args),
-            doc_kinds: Some(&live.docs.kind),
             server_read_hint: false,
         });
         let decided_by = self.decided_by(&decision);
@@ -2410,9 +2385,9 @@ impl Tools {
 
     /// The layout of a held call's card: the node's own for its tools, the
     /// plugin's marked arguments for a plugin's.
-    pub fn presentation_for(&self, tool: &str, args: &Value) -> schema::Presentation {
+    pub fn presentation(&self, tool: &str) -> schema::Presentation {
         self.plugin_presentation(tool)
-            .unwrap_or_else(|| schema::presentation_for(tool, args))
+            .unwrap_or_else(|| schema::presentation(tool))
     }
 
     /// `text` converted by the plugin that owns `format`, on `channel`: to
@@ -2672,7 +2647,6 @@ impl Tools {
                     resource: None,
                     command: None,
                     arguments: None,
-                    doc_kinds: None,
                     server_read_hint: false,
                 });
                 let decision = upstream::decide(&entry, &tool.name, &policy, policy_decision);
@@ -2810,26 +2784,9 @@ impl Tools {
     ) -> Result<Value, String> {
         let defaulted = self.with_defaults(ctx, name, args)?;
         let args = defaulted.as_ref().unwrap_or(args);
-        // A plan session's own plan document is the phase's artifact: writing
-        // or editing that one slug is what the session exists to do, so it is
-        // not asked.
-        // A delete, an archive or restore, and a write that converts a
-        // document or drops files of its bundle, are always the operator's,
-        // whatever the policy says;
-        // so is an amendment, which rewrites a memory in place with no
-        // nightly batch behind it.
-        let always_asked = name == docs::DOC_DELETE
-            || name == docs::DOC_ARCHIVE
-            || name == memory::AMEND
-            || name == docs::DOC_WRITE
-                && self
-                    .session
-                    .get()
-                    .and_then(|access| docs::write_consequence(&access.store, &ctx.channel, args))
-                    .is_some();
-        let plan_write = matches!(name, docs::DOC_WRITE | docs::DOC_EDIT)
-            && !always_asked
-            && self.is_plan_artifact(ctx, args);
+        // An amendment is always the operator's, whatever the policy says:
+        // it rewrites a memory in place with no nightly batch behind it.
+        let always_asked = name == memory::AMEND;
         let audience = self.audience(ctx);
         if !self.audience_offers(audience, name) {
             return Err(audience.refusal(name));
@@ -3043,88 +3000,75 @@ impl Tools {
             ));
         }
         let drafts_own_change = own_change.is_some() && github::ready_arg(args) == Ok(false);
-        if plan_write {
-            *gate = audit::Gate::node("plan-artifact");
-        } else {
-            let decision = self.decide(ctx, name, args);
-            match decision.verdict {
-                Verdict::Allow if !always_asked => {
-                    *gate = audit::Gate {
-                        decision: audit::POLICY_ALLOWED,
-                        decided_by: self.decided_by(&decision),
-                        rule: decision.rule_id.clone(),
-                        reason: decision.reason.clone(),
-                        approval_id: None,
-                    };
+        let decision = self.decide(ctx, name, args);
+        match decision.verdict {
+            Verdict::Allow if !always_asked => {
+                *gate = audit::Gate {
+                    decision: audit::POLICY_ALLOWED,
+                    decided_by: self.decided_by(&decision),
+                    rule: decision.rule_id.clone(),
+                    reason: decision.reason.clone(),
+                    approval_id: None,
+                };
+            }
+            Verdict::Deny => {
+                *gate = audit::Gate {
+                    decision: audit::DENIED,
+                    decided_by: self.decided_by(&decision),
+                    rule: decision.rule_id.clone(),
+                    reason: decision.reason.clone(),
+                    approval_id: None,
+                };
+                return Err(refusal(decision));
+            }
+            Verdict::Ask if drafts_own_change => {
+                *gate = audit::Gate::node("own-change");
+            }
+            // Nothing waits on the operator: the call is held as an
+            // approval and the caller is told so at once.
+            Verdict::Allow | Verdict::Ask => {
+                if let Some(refusal) = self.missing_required(ctx, name, args) {
+                    return Err(refusal);
                 }
-                Verdict::Deny => {
-                    *gate = audit::Gate {
-                        decision: audit::DENIED,
-                        decided_by: self.decided_by(&decision),
-                        rule: decision.rule_id.clone(),
-                        reason: decision.reason.clone(),
-                        approval_id: None,
-                    };
-                    return Err(refusal(decision));
-                }
-                Verdict::Ask if drafts_own_change => {
-                    *gate = audit::Gate::node("own-change");
-                }
-                // Nothing waits on the operator: the call is held as an
-                // approval and the caller is told so at once.
-                Verdict::Allow | Verdict::Ask => {
-                    if let Some(refusal) = self.missing_required(ctx, name, args) {
+                // A merge at a head the pull request no longer has could
+                // only fail once allowed, so it is never asked.
+                if name == github::PR_MERGE {
+                    if let Some(refusal) =
+                        github::merge_head_refusal(&self.broker, &self.http, ctx, args).await
+                    {
                         return Err(refusal);
                     }
-                    // A merge at a head the pull request no longer has could
-                    // only fail once allowed, so it is never asked.
-                    if name == github::PR_MERGE {
-                        if let Some(refusal) =
-                            github::merge_head_refusal(&self.broker, &self.http, ctx, args).await
-                        {
-                            return Err(refusal);
-                        }
-                    }
-                    // Re-running the failed jobs of a run that has none
-                    // could only fail once allowed (#1604).
-                    if name == github::RUN_RERUN {
-                        if let Some(refusal) =
-                            github::rerun_refusal(&self.broker, &self.http, ctx, args).await
-                        {
-                            return Err(refusal);
-                        }
-                    }
-                    // An issue write on a project the credential cannot
-                    // reach, or an edit written against an issue that has
-                    // since moved, could only fail once allowed.
-                    if issues::WRITES.contains(&name) {
-                        if let Some(refusal) =
-                            issues::refusal(&self.broker, &self.http, ctx, name, args).await
-                        {
-                            return Err(refusal);
-                        }
-                    }
-                    let pinned = match name {
-                        docs::DOC_WRITE | docs::DOC_DELETE | docs::DOC_ARCHIVE => self
-                            .session
-                            .get()
-                            .and_then(|access| docs::pinned(&access.store, &ctx.channel, args)),
-                        _ => None,
-                    };
-                    let result = self
-                        .request_approval(ctx, name, pinned.as_ref().unwrap_or(args))
-                        .await;
-                    let (by, rule) = if always_asked {
-                        ("node", Some("always-asked".to_string()))
-                    } else {
-                        (self.decided_by(&decision), decision.rule_id.clone())
-                    };
-                    *gate = audit::Gate {
-                        reason: decision.reason.clone(),
-                        ..audit::Gate::asked(&result, by, rule)
-                    };
-                    return result;
                 }
+                // Re-running the failed jobs of a run that has none
+                // could only fail once allowed (#1604).
+                if name == github::RUN_RERUN {
+                    if let Some(refusal) =
+                        github::rerun_refusal(&self.broker, &self.http, ctx, args).await
+                    {
+                        return Err(refusal);
+                    }
+                }
+                // An issue write on a project the credential cannot
+                // reach, or an edit written against an issue that has
+                // since moved, could only fail once allowed.
+                if issues::WRITES.contains(&name) {
+                    if let Some(refusal) =
+                        issues::refusal(&self.broker, &self.http, ctx, name, args).await
+                    {
+                        return Err(refusal);
+                    }
+                }
+                let result = self.request_approval(ctx, name, args).await;
+                let (by, rule) = if always_asked {
+                    ("node", Some("always-asked".to_string()))
+                } else {
+                    (self.decided_by(&decision), decision.rule_id.clone())
+                };
+                *gate = audit::Gate {
+                    reason: decision.reason.clone(),
+                    ..audit::Gate::asked(&result, by, rule)
+                };
+                return result;
             }
         }
         if let Some(access) = self.session.get() {
@@ -3465,7 +3409,6 @@ impl Tools {
                 .consequential_scope(name, args)
                 .expect("consequential action record has canonical arguments");
             let policy = self.policy.read();
-            let live = self.cfg.live();
             let tool = policy.decide(&Request {
                 channel: &ctx.channel,
                 action: name,
@@ -3473,7 +3416,6 @@ impl Tools {
                 resource: None,
                 command: None,
                 arguments: Some(&self.policy_arguments(name, args)),
-                doc_kinds: Some(&live.docs.kind),
                 server_read_hint: self.server_read_hint(name),
             });
             if tool.verdict == Verdict::Deny {
@@ -3638,18 +3580,6 @@ impl Tools {
                     .get()
                     .ok_or_else(|| "node not ready".to_string())?;
                 work::call(&self.cfg, access, ctx, name, args).await
-            }
-            docs::DOC_READ
-            | docs::DOC_SEARCH
-            | docs::DOC_WRITE
-            | docs::DOC_EDIT
-            | docs::DOC_DELETE
-            | docs::DOC_ARCHIVE => {
-                let access = self
-                    .session
-                    .get()
-                    .ok_or("documents are not available on this node")?;
-                docs::call(self, access, ctx, name, args).await
             }
             github::PR_STATUS
             | github::PR_COMMENT
@@ -4207,17 +4137,11 @@ impl Tools {
     }
 
     /// What the node's own configuration refuses whatever the policy or the
-    /// operator says: a workflow `[github] dispatch` does not list, a
-    /// `ready` that is not true or false, or a document call that cannot run
-    /// (`docs::refusal_before_asking`).
+    /// operator says: a workflow `[github] dispatch` does not list,
+    /// or a `ready` that is not true or false.
     fn refusal_before_asking(&self, ctx: &CallContext, name: &str, args: &Value) -> Option<String> {
         match name {
             work::WORK_UPDATE => work::refusal_before_asking(self.session.get()?, ctx, args),
-            docs::DOC_WRITE | docs::DOC_DELETE | docs::DOC_ARCHIVE => {
-                docs::refusal_before_asking(name, args)
-            }
-            docs::DOC_EDIT => docs::refusal_before_asking(name, args)
-                .or_else(|| docs::edit_refusal(&self.session.get()?.store, &ctx.channel, args)),
             github::RUN_DISPATCH => github::dispatch_refusal(&self.cfg.live().github, args),
             // A variable or input naming production is never run, so the
             // operator is not asked about it.
@@ -4300,20 +4224,6 @@ impl Tools {
         Audience::Session(phase)
     }
 
-    fn is_plan_artifact(&self, ctx: &CallContext, args: &Value) -> bool {
-        let (Some(access), Some(id)) = (self.session.get(), ctx.session_id()) else {
-            return false;
-        };
-        let Ok(Some(session)) = access.store.get_session(id) else {
-            return false;
-        };
-        session.phase == "plan"
-            && session.work_item_id.as_deref().is_some_and(|item| {
-                args["slug"].as_str().map(str::trim)
-                    == Some(crate::corpus::work::plan_slug(item).as_str())
-            })
-    }
-
     /// Policy before the broker. Deny is final and explained; Ask goes to the
     /// queue as a permission request on the calling session and waits for the
     /// operator (or the same expiry every unanswered request gets); Allow
@@ -4352,7 +4262,6 @@ impl Tools {
     /// The text, both versions, the shipped rule, and who can sign the newer
     /// bundle: this node, or the nodes holding the operator key.
     pub(crate) fn policy_note(&self, ctx: &CallContext, name: &str, args: &Value) -> Option<Value> {
-        let live = self.cfg.live();
         // The operator's own entry asks it, whatever any bundle would allow.
         if self.upstream_tool(name).is_some_and(|(server, remote)| {
             upstream::Entry::server(&server).setting(&remote) == Some(Verdict::Ask)
@@ -4366,7 +4275,6 @@ impl Tools {
             resource: None,
             command: None,
             arguments: Some(&self.policy_arguments(name, args)),
-            doc_kinds: Some(&live.docs.kind),
             server_read_hint: self.server_read_hint(name),
         })?;
         let signs_here = crate::policy::bundle::holds_key();
@@ -4466,7 +4374,7 @@ impl Tools {
         let approval = match existing {
             Some(approval) => (approval, false),
             None => {
-                let title = self.approval_title(ctx, name, args).await;
+                let title = self.approval_title(name, args).await;
                 let now = crate::store::now_ms();
                 let longest = self.cfg.live().session.approval_expiry_secs.max(1);
                 let wait = match hold.and_then(|h| h.expires_secs) {
@@ -4529,47 +4437,9 @@ impl Tools {
     }
 
     /// What the operator reads on the card and in the push for a held call:
-    /// [`summarize`], except that a document archive names the document's
-    /// title, and a document write says whether it creates
-    /// or edits, and what, and when it changes the document's format or
-    /// drops files of its bundle. A lookup that fails leaves the plain
-    /// summary rather than holding the request. A plugin's tool reads as
-    /// [`plugin_title`] until its card shows a preview, whose summary then
-    /// titles it.
-    async fn approval_title(&self, ctx: &CallContext, name: &str, args: &Value) -> String {
-        if name == docs::DOC_ARCHIVE {
-            if let Some(access) = self.session.get() {
-                if let Ok(current) = docs::replaced(&access.store, &ctx.channel, args) {
-                    let mut title =
-                        docs::archive_approval_title(&summarize(name, args), current.as_ref());
-                    bound(&mut title);
-                    return title;
-                }
-            }
-        }
-        if name == docs::DOC_EDIT {
-            if let Some(access) = self.session.get() {
-                if let Ok(current) = docs::replaced(&access.store, &ctx.channel, args) {
-                    let mut title = docs::approval_title(&summarize(name, args), current.as_ref());
-                    bound(&mut title);
-                    return title;
-                }
-            }
-        }
-        if name == docs::DOC_WRITE {
-            if let Some(access) = self.session.get() {
-                if let Ok(current) = docs::replaced(&access.store, &ctx.channel, args) {
-                    let mut title = docs::approval_title(&summarize(name, args), current.as_ref());
-                    if let Some(consequence) =
-                        docs::write_consequence(&access.store, &ctx.channel, args)
-                    {
-                        title = format!("{title} ({consequence})");
-                    }
-                    bound(&mut title);
-                    return title;
-                }
-            }
-        }
+    /// [`summarize`], except that a plugin's tool reads as [`plugin_title`]
+    /// until its card shows a preview, whose summary then titles it.
+    async fn approval_title(&self, name: &str, args: &Value) -> String {
         if let Some(pt) = self.plugin_tool(name) {
             return plugin_title(&pt.plugin, &pt.tool, args);
         }
@@ -5326,7 +5196,6 @@ impl Tools {
     }
 
     fn decide(&self, ctx: &CallContext, name: &str, args: &Value) -> Decision {
-        let live = self.cfg.live();
         let tool = self.policy.read().decide(&Request {
             channel: &ctx.channel,
             action: name,
@@ -5334,7 +5203,6 @@ impl Tools {
             resource: None,
             command: None,
             arguments: Some(&self.policy_arguments(name, args)),
-            doc_kinds: Some(&live.docs.kind),
             server_read_hint: self.server_read_hint(name),
         });
         if tool.verdict == Verdict::Deny {
@@ -5454,7 +5322,6 @@ impl Tools {
         name: &str,
         args: &Value,
     ) -> Result<(), String> {
-        let live = self.cfg.live();
         let decision = self.policy.read().decide(&Request {
             channel: &ctx.channel,
             action: name,
@@ -5462,7 +5329,6 @@ impl Tools {
             resource: None,
             command: None,
             arguments: Some(&self.policy_arguments(name, args)),
-            doc_kinds: Some(&live.docs.kind),
             server_read_hint: self.server_read_hint(name),
         });
         if decision.verdict == Verdict::Deny {
@@ -5473,10 +5339,10 @@ impl Tools {
 
     /// A call's arguments as the policy matches them. For a plugin's tool,
     /// without the prose its schema marks (`x-tracon-format`): text the call
-    /// carries, not an action it takes, as the node's own comment and
-    /// document tools have theirs (`policy::prose_fields`), so a comment may
-    /// say what a denial names and is read on its card instead. What the call
-    /// acts on is still matched.
+    /// carries, not an action it takes, as the node's own comment tools
+    /// have theirs (`policy::prose_fields`), so a comment may say what a denial
+    /// names and is read on its card instead. What the call acts on is still
+    /// matched.
     fn policy_arguments<'a>(&self, name: &str, args: &'a Value) -> std::borrow::Cow<'a, Value> {
         if name == provider_cli::RUN {
             return std::borrow::Cow::Owned(provider_cli::policy_arguments(args));
@@ -6288,14 +6154,6 @@ pub fn approval_context(
     args: &Value,
 ) -> Result<Option<Value>, crate::store::StoreError> {
     match tool {
-        docs::DOC_WRITE => {
-            let current = docs::replaced(store, channel, args)?;
-            Ok(Some(docs::approval_context(current.as_ref(), args)))
-        }
-        docs::DOC_EDIT => {
-            let current = docs::replaced(store, channel, args)?;
-            Ok(Some(docs::edit_approval_context(current.as_ref(), args)))
-        }
         memory::AMEND => Ok(Some(memory::approval_context(store, channel, args)?)),
         _ => Ok(None),
     }
@@ -6442,14 +6300,12 @@ fn prose_title(name: &str, args: &Value) -> Option<String> {
             format!("{name} {}!{}", id("project"), id("iid")),
             first_line("body"),
         ),
-        docs::DOC_WRITE | docs::DOC_EDIT | docs::DOC_DELETE => format!("{name} {}", id("slug")),
         // What saving it adds is on the card too: that answer outlives the call.
         fetch::WEB_FETCH => format!(
             "fetch {} · saving adds {}",
             id("url"),
             text("pattern").unwrap_or("its origin")
         ),
-        docs::DOC_ARCHIVE => format!("{name} {} · {}", id("slug"), docs::archive_action(args)),
         memory::RETAIN => with(format!("{name} {}", id("kind")), first_line("body")),
         // A memory has no name; the page shows which one beside the change.
         memory::AMEND => with(name.to_string(), first_line("reason")),
@@ -6752,18 +6608,6 @@ mod tests {
             summarize(memory::RETAIN, &fact),
             "retain fact: The importer retries twice."
         );
-        let doc = json!({ "slug": "plan-foo", "body": "# Plan" });
-        assert_eq!(summarize(docs::DOC_WRITE, &doc), "doc_write plan-foo");
-        let archive = json!({ "slug": "plan-foo", "archived": true });
-        assert_eq!(
-            summarize(docs::DOC_ARCHIVE, &archive),
-            "doc_archive plan-foo · archive"
-        );
-        let restore = json!({ "slug": "plan-foo", "archived": false });
-        assert_eq!(
-            summarize(docs::DOC_ARCHIVE, &restore),
-            "doc_archive plan-foo · restore"
-        );
         let id = "0b0e29c44da42ee5fef94df7b1b9eff70b0e29c44da42ee5fef94df7b1b9eff7";
         let task = crate::names::task(id);
         assert_eq!(
@@ -6996,7 +6840,6 @@ mod tests {
                     resource: None,
                     command: None,
                     arguments: Some(&none),
-                    doc_kinds: None,
                     server_read_hint: false,
                 });
                 decision.verdict == Verdict::Ask

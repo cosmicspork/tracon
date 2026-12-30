@@ -10,8 +10,8 @@
 // still goes to the node: a change to the interface is timed against real
 // data before it is released.
 //
-// Without --pages it opens each list screen, then the first review, session,
-// task and document those lists link to. For each page it prints the median
+// Without --pages it opens each list screen, then the first review, session
+// and task those lists link to. For each page it prints the median
 // of the runs:
 //
 //   ready  when the screen (<main>, not the navigation) last changed before
@@ -44,8 +44,8 @@ const runs = Math.max(1, Number(flag('runs', '3')))
 const json = flag('json', null)
 const dist = flag('dist', null) && resolve(flag('dist', null))
 const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png' }
-const LISTS = ['/', '/reviews', '/sessions', '/tasks', '/docs', '/memories', '/schedules', '/plugins', '/usage', '/settings']
-const DETAILS = [/^\/reviews\/[^/?#]+$/, /^\/sessions\/[^/?#]+$/, /^\/tasks\/[^/?#]+$/, /^\/docs\/[^/]+\/[^/?#]+$/]
+const LISTS = ['/', '/reviews', '/sessions', '/tasks', '/memories', '/schedules', '/plugins', '/usage', '/settings']
+const DETAILS = [/^\/reviews\/[^/?#]+$/, /^\/sessions\/[^/?#]+$/, /^\/tasks\/[^/?#]+$/]
 const QUIET_MS = 750
 const LIMIT_MS = 30_000
 

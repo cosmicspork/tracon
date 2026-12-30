@@ -210,9 +210,9 @@
     pending ? edited : details?.edited_arguments ? asArguments(details.edited_arguments) : original,
   )
   /**
-   * While it waits, the draft against what it would replace: the document
-   * as it stands, or nothing for a new one. Once decided the document is
-   * what ran, so there is nothing left to compare.
+   * While it waits, the draft against what it would replace: the memory or
+   * issue as it stands. Once decided the page shows what ran, so there is
+   * nothing left to compare.
    */
   const replacing = $derived(pending && details ? replacement(details, edited) : null)
   const prose = $derived(
@@ -947,32 +947,16 @@
       </div>
     {/if}
     {#if replacing}
-      {#if details.stale && details.proposed_body === null}
-        <div class="banner crit" role="alert">
-          the edits no longer apply to the document as it is now <b
-            >· Allow will fail, so ask for changes or reject</b
-          >
-        </div>
-      {:else if details.stale && replacing.subject === 'issue'}
+      {#if details.stale && replacing.subject === 'issue'}
         <div class="banner crit" role="alert">
           the issue changed since the agent read it <b
             >· this diff is against the issue as it is now; Allow will be refused, so ask for changes or reject</b
           >
         </div>
-      {:else if details.stale}
-        <div class="banner crit" role="alert">
-          the document changed since the agent read it <b
-            >· this diff is against the document as it is now; Allow will fail as a conflict, so ask for changes
-            or reject</b
-          >
-        </div>
       {/if}
       <div class="h4">
         Changes to the {replacing.subject} <b
-          >{replacing.label}{replacing.format &&
-          replacing.format !== 'markdown'
-            ? ` · ${replacing.format}`
-            : ''} · +{replacing.added} −{replacing.removed}</b
+          >{replacing.label} · +{replacing.added} −{replacing.removed}</b
         >
       </div>
       <div class="change">

@@ -1,5 +1,6 @@
-//! Memory and documents through the surfaces that use them: the MCP tools a
-//! session calls, and the operator API the interface and the CLI call.
+//! Memory through the surfaces that use it: the MCP tools a session calls,
+//! and the operator API the interface and the CLI call; and the documents an
+//! older release stored, as `tracon doc export` reads them.
 
 #[path = "support/mod.rs"]
 mod support;
@@ -39,7 +40,7 @@ fn text(v: &Value) -> String {
 }
 
 #[tokio::test]
-async fn every_session_is_offered_memory_and_document_tools() {
+async fn every_session_is_offered_memory_tools_and_none_for_documents() {
     state::isolate();
     let h = harness().await;
     let token = h
@@ -59,9 +60,10 @@ async fn every_session_is_offered_memory_and_document_tools() {
         .iter()
         .map(|t| t["name"].as_str().unwrap())
         .collect();
-    for n in ["recall", "retain", "doc_read", "doc_search", "doc_write"] {
+    for n in ["recall", "retain"] {
         assert!(names.contains(&n), "{n} missing from {names:?}");
     }
+    assert!(!names.iter().any(|n| n.starts_with("doc_")), "{names:?}");
     assert!(
         !names.contains(&"pr_status"),
         "no credential, no forge tools"
@@ -82,7 +84,7 @@ async fn every_session_is_offered_memory_and_document_tools() {
         meta("submit_review"),
         json!({ "anthropic/alwaysLoad": true })
     );
-    assert_eq!(meta("doc_search"), Value::Null);
+    assert_eq!(meta("recall"), Value::Null);
 }
 
 #[tokio::test]
@@ -198,544 +200,16 @@ async fn retain_then_recall_round_trips_and_a_lesson_waits_for_the_batch() {
     assert_eq!(hits[1]["kind"], "fact");
 }
 
+/// The documents an older release stored, by the CLI's own route: GET the
+/// list, then each one, and write the files. Awkward on purpose: an archived
+/// document, no heading, no kind prefix, no final newline, CRLF and non-ASCII,
+/// each of which a format that normalised anything would change.
 #[tokio::test]
-async fn documents_are_written_by_the_operator_read_by_the_agent_and_edits_conflict_honestly() {
+async fn stored_documents_are_read_only_and_export_as_the_files_they_were() {
+    use tracon::corpus::{export, html::HtmlFile};
     state::isolate();
     let h = harness().await;
-    let token = h
-        .manager
-        .register_tool_token_for_test("s1", "personal")
-        .await;
-    let (st, v) = call_with(
-        &h.operator,
-        "PUT",
-        "/api/docs/personal/guide-workspace",
-        Some(json!({"body": "# Workspace\n\nRun `just test`."})),
-        &[],
-    )
-    .await;
-    assert_eq!(st, StatusCode::OK, "{v}");
-    let hash = v["hash"].as_str().unwrap().to_string();
-    assert_eq!(v["kind"], "guide");
-    assert_eq!(v["title"], "Workspace");
-    // Bad slugs are refused.
-    let (st, _) = call_with(
-        &h.operator,
-        "PUT",
-        "/api/docs/personal/Bad%20Slug",
-        Some(json!({"body": "x"})),
-        &[],
-    )
-    .await;
-    assert_eq!(st, StatusCode::BAD_REQUEST);
-
-    let v = mcp(
-        &h.harness,
-        "s1",
-        &token,
-        tool_call(1, "doc_search", json!({"query": "just test"})),
-    )
-    .await;
-    let hits = serde_json::from_str::<Value>(&text(&v)).unwrap();
-    assert_eq!(hits["hits"][0]["slug"], "guide-workspace");
-    let v = mcp(
-        &h.harness,
-        "s1",
-        &token,
-        tool_call(2, "doc_read", json!({"slug": "guide-workspace"})),
-    )
-    .await;
-    let doc = serde_json::from_str::<Value>(&text(&v)).unwrap();
-    assert_eq!(doc["hash"], hash);
-    assert!(doc["body"].as_str().unwrap().contains("just test"));
-    // doc_write is not named by the bundle: it is held for the operator, and
-    // nothing is written until they allow it.
-    let v = mcp(
-        &h.harness,
-        "s1",
-        &token,
-        tool_call(
-            3,
-            "doc_write",
-            json!({"slug": "guide-workspace", "body": "gone"}),
-        ),
-    )
-    .await;
-    assert_ne!(v["result"]["isError"], true, "{v}");
-    assert!(text(&v).contains("awaiting_operator"), "{v}");
-    assert_eq!(
-        h.store
-            .doc_get("personal", "guide-workspace")
-            .unwrap()
-            .unwrap()
-            .body,
-        "# Workspace\n\nRun `just test`."
-    );
-
-    // An edit against a stale hash is refused with the current state.
-    let (st, v) = call_with(
-        &h.operator,
-        "PUT",
-        "/api/docs/personal/guide-workspace",
-        Some(json!({"body": "v2"})),
-        &[("if-match", &hash)],
-    )
-    .await;
-    assert_eq!(st, StatusCode::OK, "{v}");
-    let hash2 = v["hash"].as_str().unwrap().to_string();
-    let (st, v) = call_with(
-        &h.operator,
-        "PUT",
-        "/api/docs/personal/guide-workspace",
-        Some(json!({"body": "v3"})),
-        &[("if-match", &hash)],
-    )
-    .await;
-    assert_eq!(st, StatusCode::PRECONDITION_FAILED);
-    assert_eq!(v["hash"], hash2);
-    assert_eq!(v["body"], "v2");
-    // Same id throughout: the document evolved, it was not recreated.
-    let (_, list) = call_with(&h.operator, "GET", "/api/docs?channel=personal", None, &[]).await;
-    assert_eq!(list["docs"].as_array().unwrap().len(), 1);
-    let (st, _) = call_with(
-        &h.operator,
-        "DELETE",
-        "/api/docs/personal/guide-workspace",
-        None,
-        &[],
-    )
-    .await;
-    assert_eq!(st, StatusCode::OK);
-    let (st, _) = call_with(
-        &h.operator,
-        "GET",
-        "/api/docs/personal/guide-workspace",
-        None,
-        &[],
-    )
-    .await;
-    assert_eq!(st, StatusCode::NOT_FOUND);
-}
-
-#[tokio::test]
-async fn a_working_note_is_edited_in_place_by_exact_replacements_and_a_miss_writes_nothing() {
-    state::isolate();
-    let h = harness().await;
-    let token = h
-        .manager
-        .register_tool_token_for_test("s1", "personal")
-        .await;
-    let body = "# Status\n\nbuild: red\ndeploy: held\n";
-    let (st, v) = call_with(
-        &h.operator,
-        "PUT",
-        "/api/docs/personal/note-status",
-        Some(json!({ "body": body })),
-        &[],
-    )
-    .await;
-    assert_eq!(st, StatusCode::OK, "{v}");
-    let hash = v["hash"].as_str().unwrap().to_string();
-    let stored = |slug: &str| h.store.doc_get("personal", slug).unwrap().unwrap();
-
-    // One edit misses: nothing is written, and the miss is named.
-    let v = mcp(
-        &h.harness,
-        "s1",
-        &token,
-        tool_call(
-            1,
-            "doc_edit",
-            json!({ "slug": "note-status", "if_hash": hash, "edits": [
-                { "old_str": "build: red", "new_str": "build: green" },
-                { "old_str": "deploy: done", "new_str": "deploy: live" },
-            ] }),
-        ),
-    )
-    .await;
-    assert_eq!(v["result"]["isError"], true, "{v}");
-    assert!(text(&v).contains("edits[1]"), "{v}");
-    assert_eq!(stored("note-status").body, body);
-
-    // A working note is written unattended, as doc_write would be.
-    let v = mcp(
-        &h.harness,
-        "s1",
-        &token,
-        tool_call(
-            2,
-            "doc_edit",
-            json!({ "slug": "note-status", "if_hash": hash, "edits": [
-                { "old_str": "build: red", "new_str": "build: green" },
-                { "old_str": "deploy: held", "new_str": "deploy: live" },
-            ] }),
-        ),
-    )
-    .await;
-    assert_ne!(v["result"]["isError"], true, "{v}");
-    let done = serde_json::from_str::<Value>(&text(&v)).unwrap();
-    assert_eq!(done["applied"], 2);
-    assert_eq!(done["format"], "markdown");
-    let now = stored("note-status");
-    assert_eq!(now.body, "# Status\n\nbuild: green\ndeploy: live\n");
-    assert_eq!(done["hash"], now.hash);
-
-    // The hash it was edited from is stale now: the same edit conflicts.
-    let v = mcp(
-        &h.harness,
-        "s1",
-        &token,
-        tool_call(
-            3,
-            "doc_edit",
-            json!({ "slug": "note-status", "if_hash": hash, "edits": [
-                { "old_str": "green", "new_str": "amber" },
-            ] }),
-        ),
-    )
-    .await;
-    assert_eq!(v["result"]["isError"], true, "{v}");
-    assert!(text(&v).contains(&now.hash), "{v}");
-}
-
-#[tokio::test]
-async fn an_archived_document_is_kept_but_out_of_the_list_and_search_until_asked_for() {
-    state::isolate();
-    let h = harness().await;
-    let token = h
-        .manager
-        .register_tool_token_for_test("s1", "personal")
-        .await;
-    let (st, _) = call_with(
-        &h.operator,
-        "PUT",
-        "/api/docs/personal/guide-live",
-        Some(json!({"body": "# Live\n\nthe current way"})),
-        &[],
-    )
-    .await;
-    assert_eq!(st, StatusCode::OK);
-    let (st, v) = call_with(
-        &h.operator,
-        "PUT",
-        "/api/docs/personal/plan-old",
-        Some(json!({"body": "# Old\n\nthe current way, once", "archived": true})),
-        &[],
-    )
-    .await;
-    assert_eq!(st, StatusCode::OK, "{v}");
-    assert_eq!(v["archived"], 1);
-
-    let slugs = |list: &Value| -> Vec<String> {
-        list["docs"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|d| d["slug"].as_str().unwrap().to_string())
-            .collect()
-    };
-    let (_, list) = call_with(&h.operator, "GET", "/api/docs?channel=personal", None, &[]).await;
-    assert_eq!(slugs(&list), ["guide-live"]);
-    let (_, list) = call_with(
-        &h.operator,
-        "GET",
-        "/api/docs?channel=personal&archived=true",
-        None,
-        &[],
-    )
-    .await;
-    assert_eq!(slugs(&list).len(), 2);
-
-    // Search leaves it out; reading it by slug does not.
-    let v = mcp(
-        &h.harness,
-        "s1",
-        &token,
-        tool_call(1, "doc_search", json!({"query": "current way"})),
-    )
-    .await;
-    let hits = serde_json::from_str::<Value>(&text(&v)).unwrap();
-    let found: Vec<&str> = hits["hits"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|h| h["slug"].as_str().unwrap())
-        .collect();
-    assert_eq!(found, ["guide-live"]);
-    let v = mcp(
-        &h.harness,
-        "s1",
-        &token,
-        tool_call(2, "doc_read", json!({"slug": "plan-old"})),
-    )
-    .await;
-    let doc = serde_json::from_str::<Value>(&text(&v)).unwrap();
-    assert_eq!(doc["archived"], true);
-
-    // An edit that says nothing about it keeps it archived; saying so restores it.
-    call_with(
-        &h.operator,
-        "PUT",
-        "/api/docs/personal/plan-old",
-        Some(json!({"body": "# Old\n\nedited"})),
-        &[],
-    )
-    .await;
-    assert_eq!(
-        h.store
-            .doc_get("personal", "plan-old")
-            .unwrap()
-            .unwrap()
-            .archived,
-        1
-    );
-    call_with(
-        &h.operator,
-        "PUT",
-        "/api/docs/personal/plan-old",
-        Some(json!({"body": "# Old\n\nedited", "archived": false})),
-        &[],
-    )
-    .await;
-    let (_, list) = call_with(&h.operator, "GET", "/api/docs?channel=personal", None, &[]).await;
-    assert_eq!(slugs(&list).len(), 2);
-}
-
-/// `tracon doc archive|unarchive` by the CLI's own route: the flag alone,
-/// with no body, on a Markdown document as on an HTML one. The body and
-/// hash stay as they were, so a hash read before still names the document;
-/// one that does not conflicts, and a slug with nothing there is not found.
-#[tokio::test]
-async fn a_markdown_document_is_archived_and_restored_by_its_flag_alone() {
-    state::isolate();
-    let h = harness().await;
-    let (st, written) = call_with(
-        &h.operator,
-        "PUT",
-        "/api/docs/personal/plan-shipped",
-        Some(json!({"body": "# Shipped\n\ndone"})),
-        &[],
-    )
-    .await;
-    assert_eq!(st, StatusCode::OK, "{written}");
-    let put = |body: Value, if_match: Option<String>| {
-        let h = &h;
-        async move {
-            let headers: Vec<(&str, &str)> = if_match
-                .as_deref()
-                .map(|m| ("if-match", m))
-                .into_iter()
-                .collect();
-            call_with(
-                &h.operator,
-                "PUT",
-                "/api/docs/personal/plan-shipped",
-                Some(body),
-                &headers,
-            )
-            .await
-        }
-    };
-    let (st, _) = put(json!({"archived": true}), Some("stale".into())).await;
-    assert_eq!(st, StatusCode::PRECONDITION_FAILED);
-    let hash = written["hash"].as_str().unwrap().to_string();
-    let (st, v) = put(json!({"archived": true}), Some(hash.clone())).await;
-    assert_eq!(st, StatusCode::OK, "{v}");
-    assert_eq!(
-        (v["archived"].as_i64(), v["hash"].as_str()),
-        (Some(1), Some(hash.as_str()))
-    );
-    assert_eq!(v["body"], "# Shipped\n\ndone");
-    let (st, v) = put(json!({"archived": false}), None).await;
-    assert_eq!(st, StatusCode::OK, "{v}");
-    assert_eq!(v["archived"], 0);
-    let (st, _) = call_with(
-        &h.operator,
-        "PUT",
-        "/api/docs/personal/plan-none",
-        Some(json!({"archived": true})),
-        &[],
-    )
-    .await;
-    assert_eq!(st, StatusCode::NOT_FOUND);
-}
-
-/// The documents `tracon doc export` writes, by the CLI's own route: GET the
-/// list, then GET each body. This breaks if the CLI's route breaks.
-#[tokio::test]
-async fn the_api_files_a_document_under_a_kind_added_after_it_was_written() {
-    state::isolate();
-    let mut cfg = tracon::config::Config::default();
-    cfg.docs.kind.push(tracon::config::DocKind {
-        prefix: "runbook".into(),
-        label: "Runbook".into(),
-        description: "how to run something here".into(),
-        working_note: false,
-    });
-    let h = support::harness::harness_with(cfg).await;
-    // Written by a node that knew no runbook kind, so stored as `other`.
-    let body = "# Deploy\n\nRoll the hub behind the proxy.";
-    h.store
-        .write_document_change(
-            "A",
-            "personal",
-            "runbook-deploy",
-            "other",
-            "Deploy",
-            body,
-            &tracon::corpus::hash_body(body),
-            None,
-            true,
-            "doc-runbook",
-            None,
-            None,
-        )
-        .unwrap();
-
-    let slugs = |list: &Value, key: &str| -> Vec<String> {
-        list[key]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|d| d["slug"].as_str().unwrap().to_string())
-            .collect()
-    };
-    let get = |uri: &'static str| call_with(&h.operator, "GET", uri, None, &[]);
-    let (st, list) = get("/api/docs?channel=personal&kind=runbook").await;
-    assert_eq!(st, StatusCode::OK, "{list}");
-    assert_eq!(slugs(&list, "docs"), ["runbook-deploy"]);
-    assert_eq!(list["docs"][0]["kind"], "runbook");
-    let (_, list) = get("/api/docs?channel=personal&kind=other").await;
-    assert!(slugs(&list, "docs").is_empty(), "{list}");
-    let (_, found) = get("/api/docs?channel=personal&kind=runbook&q=hub%20proxy").await;
-    assert_eq!(slugs(&found, "hits"), ["runbook-deploy"]);
-    let (_, found) = get("/api/docs?channel=personal&kind=other&q=hub%20proxy").await;
-    assert!(slugs(&found, "hits").is_empty(), "{found}");
-
-    // The kinds, in the order the Documents screen groups by: the
-    // configured ones as written, the reserved ones, then `other`.
-    let (st, kinds) = get("/api/docs/kinds").await;
-    assert_eq!(st, StatusCode::OK, "{kinds}");
-    let kinds = kinds["kinds"].as_array().unwrap();
-    let order: Vec<&str> = kinds.iter().map(|k| k["kind"].as_str().unwrap()).collect();
-    assert_eq!(
-        order,
-        [
-            "guide",
-            "ref",
-            "architecture",
-            "proposal",
-            "repo",
-            "note",
-            "meeting",
-            "inbox",
-            "runbook",
-            "plan",
-            "shown",
-            "other",
-        ]
-    );
-    let runbook = &kinds[8];
-    assert_eq!(
-        runbook,
-        &json!({
-            "kind": "runbook",
-            "label": "Runbook",
-            "description": "how to run something here",
-            "working_note": false,
-            "reserved": false,
-        })
-    );
-    assert_eq!(kinds[5]["working_note"], true);
-    assert_eq!(kinds[10]["label"], "Shown work");
-    assert!(
-        kinds[9..].iter().all(|k| k["reserved"] == true),
-        "{kinds:?}"
-    );
-}
-
-async fn exported(app: &axum::Router, channel: &str) -> Vec<tracon::corpus::export::ExportDoc> {
-    let (st, list) = call_with(
-        app,
-        "GET",
-        &format!("/api/docs?channel={channel}&archived=true"),
-        None,
-        &[],
-    )
-    .await;
-    assert_eq!(st, StatusCode::OK, "{list}");
-    let mut out = Vec::new();
-    for d in list["docs"].as_array().cloned().unwrap_or_default() {
-        if d["format"].as_str() == Some("html") {
-            continue;
-        }
-        let slug = d["slug"].as_str().unwrap().to_string();
-        let (_, full) = call_with(
-            app,
-            "GET",
-            &format!("/api/docs/{channel}/{slug}"),
-            None,
-            &[],
-        )
-        .await;
-        out.push(tracon::corpus::export::ExportDoc {
-            slug,
-            body: full["body"].as_str().unwrap().to_string(),
-            archived: d["archived"].as_i64() == Some(1),
-        });
-    }
-    out
-}
-
-/// Every document on a channel, as an operator comparing two nodes would read
-/// it: the identity, the body, and the metadata hanging off it.
-async fn corpus_of(app: &axum::Router, channel: &str) -> Vec<Value> {
-    let (_, list) = call_with(
-        app,
-        "GET",
-        &format!("/api/docs?channel={channel}&archived=true"),
-        None,
-        &[],
-    )
-    .await;
-    let mut out = Vec::new();
-    for d in list["docs"].as_array().cloned().unwrap_or_default() {
-        let slug = d["slug"].as_str().unwrap().to_string();
-        let (_, full) = call_with(
-            app,
-            "GET",
-            &format!("/api/docs/{channel}/{slug}"),
-            None,
-            &[],
-        )
-        .await;
-        out.push(json!({
-            "slug": slug,
-            "kind": d["kind"],
-            "title": d["title"],
-            "format": d["format"],
-            "archived": d["archived"],
-            "hash": full["hash"],
-            "body": full["body"],
-        }));
-    }
-    out.sort_by(|a, b| a["slug"].as_str().unwrap().cmp(b["slug"].as_str().unwrap()));
-    out
-}
-
-/// The corpus is meant to outlive this binary, so its export has to be a
-/// complete, plain-file description of it: export to a directory, import that
-/// directory into a node that has never seen any of it, and the two corpora
-/// agree byte for byte — bodies, and the metadata (kind, title, archived
-/// state, content hash) derived from them.
-#[tokio::test]
-async fn a_document_export_imports_into_a_fresh_node_unchanged() {
-    let from = harness().await;
-    // Awkward on purpose: an archived document, a body with no heading, a slug
-    // with no kind prefix, trailing whitespace and a missing final newline,
-    // CRLF, and non-ASCII — each of which a format that normalised anything
-    // would quietly change.
-    let written: [(&str, &str, bool); 6] = [
+    let markdown = [
         (
             "guide-workspace",
             "# Workspace\n\nRun `just test`.\n",
@@ -743,83 +217,104 @@ async fn a_document_export_imports_into_a_fresh_node_unchanged() {
         ),
         ("note-odd", "no heading at all, and no final newline", false),
         (
-            "ref-unicode",
-            "# Ünicode ✅\n\nnaïve — em dash, é.\n",
-            false,
-        ),
-        (
             "plan-crlf",
-            "# Plan\r\n\r\ntrailing spaces here:   \n\n\n",
+            "# Plan\r\n\r\ntrailing spaces:   \n\n\n",
             false,
         ),
-        ("scratch", "# Scratch\n\nno kind prefix.\n", false),
-        ("meeting-old", "# Standup\n\nlast quarter.\n", true),
+        ("scratch", "# \u{dc}nicode\n\nna\u{ef}ve\n", false),
+        ("meeting-old", "# Standup\n", true),
     ];
-    for (slug, body, archived) in written {
-        let (st, v) = call_with(
-            &from.operator,
-            "PUT",
-            &format!("/api/docs/personal/{slug}"),
-            Some(json!({ "body": body, "archived": archived })),
-            &[],
-        )
-        .await;
-        assert_eq!(st, StatusCode::OK, "{slug}: {v}");
+    for (slug, body, archived) in markdown {
+        support::rows::stored_document(&h.store, "personal", slug, body, archived);
     }
-    let before = corpus_of(&from.operator, "personal").await;
-    assert_eq!(before.len(), written.len());
-
-    // Export: plain Markdown files, archived ones under archive/.
-    let dir = state::scratch("document-export-round-trip");
-    let docs = exported(&from.operator, "personal").await;
-    let kinds = tracon::config::default_doc_kinds();
-    let report = tracon::corpus::export::sync_dir(&dir, &docs, &kinds).unwrap();
-    assert_eq!(report.written, written.len());
-    // Nothing but `<slug>.md` and `archive/<slug>.md`: no sidecar, no
-    // manifest, no index. A directory of Markdown is the whole format.
-    let mut names: Vec<String> = std::fs::read_dir(&dir)
-        .unwrap()
-        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
-    names.sort();
-    assert_eq!(
-        names,
-        [
-            "archive",
-            "guide-workspace.md",
-            "note-odd.md",
-            "plan-crlf.md",
-            "ref-unicode.md",
-            "scratch.md",
-        ]
+    let page = |slug: &str, files: &[(&str, &str)], archived| {
+        let files = files
+            .iter()
+            .map(|(path, bytes)| HtmlFile {
+                path: path.to_string(),
+                bytes: bytes.as_bytes().to_vec(),
+            })
+            .collect();
+        h.store
+            .write_html_document_change(
+                "n1",
+                "personal",
+                slug,
+                slug,
+                "index.html",
+                files,
+                None,
+                true,
+                archived,
+                None,
+            )
+            .unwrap();
+    };
+    let whole = "<title>Whole</title><p>one page</p>";
+    let split = "<title>Split</title><link rel=stylesheet href=a.css>";
+    page("ref-whole", &[("index.html", whole)], Some(true));
+    page(
+        "ref-split",
+        &[("index.html", split), ("a.css", "p {}")],
+        None,
     );
-    // The file on disk is the body and nothing else.
-    for (slug, body, archived) in written {
-        let path = if archived {
-            dir.join("archive").join(format!("{slug}.md"))
-        } else {
-            dir.join(format!("{slug}.md"))
-        };
-        assert_eq!(std::fs::read(&path).unwrap(), body.as_bytes(), "{slug}");
-    }
+    page("shown-1", &[("index.html", "<title>Shown</title>")], None);
 
-    // Import into a node that has never held any of this, addressed only by
-    // filename: no ids, no channel, no origin node is needed to read it back.
-    let (imported, skipped) = tracon::corpus::import::read_dir(&dir, &kinds).unwrap();
-    assert!(skipped.is_empty(), "{skipped:?}");
-    let into = harness().await;
-    for d in &imported {
-        let (st, v) = call_with(
-            &into.operator,
-            "PUT",
-            &format!("/api/docs/personal/{}", d.slug),
-            Some(json!({ "body": d.body, "archived": d.archived })),
+    let get = |path: String| {
+        let app = h.operator.clone();
+        async move { call_with(&app, "GET", &path, None, &[]).await }
+    };
+    let (st, live) = get("/api/docs?channel=personal".into()).await;
+    assert_eq!(st, StatusCode::OK, "{live}");
+    let (_, list) = get("/api/docs?channel=personal&archived=true".into()).await;
+    let count = |list: &Value| list["docs"].as_array().unwrap().len();
+    assert_eq!((count(&live), count(&list)), (6, 8));
+    let (mut docs, mut left) = (Vec::new(), Vec::new());
+    for listed in list["docs"].as_array().unwrap() {
+        let slug = listed["slug"].as_str().unwrap();
+        if !export::exported(slug) {
+            continue;
+        }
+        let (st, doc) = get(format!("/api/docs/personal/{slug}")).await;
+        assert_eq!(st, StatusCode::OK, "{doc}");
+        let (doc, said) = export::from_api(&doc);
+        docs.push(doc);
+        left.extend(said);
+    }
+    assert_eq!(
+        left,
+        ["ref-split.html: 1 other file of its bundle was not written"]
+    );
+    let dir = state::scratch("document-export");
+    let report = export::sync_dir(&dir, &docs, tracon::mcp::docs::KINDS).unwrap();
+    assert_eq!((report.written, docs.len()), (7, 7), "{report:?}");
+    for (slug, body, archived) in markdown {
+        let name = format!("{}{slug}.md", if archived { "archive/" } else { "" });
+        assert_eq!(
+            std::fs::read(dir.join(&name)).unwrap(),
+            body.as_bytes(),
+            "{name}"
+        );
+    }
+    for (name, body) in [("archive/ref-whole.html", whole), ("ref-split.html", split)] {
+        assert_eq!(std::fs::read_to_string(dir.join(name)).unwrap(), body);
+    }
+    // Nothing but those: no sidecar, no manifest, no shown page.
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 6);
+    assert_eq!(std::fs::read_dir(dir.join("archive")).unwrap().count(), 2);
+
+    // Nothing writes or removes one.
+    for method in ["PUT", "DELETE"] {
+        let (st, _) = call_with(
+            &h.operator,
+            method,
+            "/api/docs/personal/guide-workspace",
+            Some(json!({ "body": "x" })),
             &[],
         )
         .await;
-        assert_eq!(st, StatusCode::OK, "{}: {v}", d.slug);
+        assert_eq!(st, StatusCode::METHOD_NOT_ALLOWED, "{method}");
     }
-    assert_eq!(corpus_of(&into.operator, "personal").await, before);
 }
 
 #[tokio::test]

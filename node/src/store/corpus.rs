@@ -1,4 +1,5 @@
-//! The replicated corpus as this node reads it: documents, memories, and
+//! The replicated corpus as this node reads it: memories, documents (read-only
+//! but for shown work), and
 //! promotion batches, written through the sync layer's change log and read
 //! locally always. Ranking for recall lives here too, as SQL over the FTS5
 //! indexes the `sync` crate maintains.
@@ -6,7 +7,7 @@
 use crate::corpus::html::{
     content_hash, media_type, validate_bundle, HtmlBundleError, HtmlFile, CHUNK_BYTES,
 };
-use crate::mcp::docs::{kind_of, KindFilter};
+use crate::mcp::docs::kind_of;
 use base64::Engine;
 use rusqlite::{params, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
@@ -51,43 +52,17 @@ pub struct DocumentRow {
     pub site: String,
     pub hlc_ms: i64,
     pub deleted: i64,
-    /// Kept and readable by slug, but out of listings and search unless asked.
+    /// Exported under `archive/`, and out of listings unless asked.
     #[serde(default)]
     pub archived: i64,
-    /// Operator-set only. Included in full, uncapped, in every session's
-    /// orientation.
+    /// Set by the operator while the node kept documents. A pinned one became
+    /// an operator's note (`store::pinned_notes`).
     #[serde(default)]
     pub pinned: i64,
     pub created_ms: i64,
     pub updated_ms: i64,
 }
 
-#[derive(Debug)]
-pub enum DocumentWrite {
-    /// Written, with every change the write made in the order to publish
-    /// them: the document's own, then tombstones for an HTML generation it
-    /// replaced.
-    Written {
-        row: Box<DocumentRow>,
-        changes: Vec<Change>,
-    },
-    Conflict {
-        hash: String,
-        body: String,
-    },
-}
-
-#[derive(Debug)]
-pub enum DocumentDelete {
-    /// The document's tombstone, then its HTML generation's, in publish order.
-    Deleted(Vec<Change>),
-    Missing,
-    /// `if_hash` named a version that is no longer the live one.
-    Conflict {
-        hash: String,
-        body: String,
-    },
-}
 #[derive(Debug, thiserror::Error)]
 pub enum HtmlWriteError {
     #[error(transparent)]
@@ -226,26 +201,19 @@ pub fn work_change_row(w: &WorkItem) -> Value {
     })
 }
 
-/// One recall result, across both indexes.
+/// One recalled memory.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct RecallHit {
-    /// `directive`, `fact`, `lesson`, `episode`, or `document`.
+    /// `directive`, `fact`, `lesson` or `episode`.
     pub kind: String,
     pub id: String,
-    /// Documents only: fetch the whole thing by this.
-    pub slug: Option<String>,
-    pub title: Option<String>,
-    /// Documents only: source format for list/search presentation.
-    #[serde(default)]
-    pub format: Option<String>,
-    /// The memory body, or a snippet of the document.
     pub text: String,
     pub scope: Option<String>,
     pub confidence: Option<f64>,
     /// Lower sorts first: the tier, less the fused score of the lists the
     /// hit was found in ([`fuse`]).
     pub rank: f64,
-    /// Memories only: the id of a correction that would replace this one and
+    /// The id of a correction that would replace this one and
     /// is waiting for the operator. Until it is decided this memory is still
     /// live, but a session should not act on it blindly.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -354,19 +322,16 @@ impl PromotionRow {
 
 /// Where each kind of hit sorts in a recall. A tier is not a relevance
 /// heuristic: it is the decision that the operator's standing directives
-/// outrank facts, facts promoted lessons, and lessons documents, whatever
-/// matched better. So the tier is the whole of a rank and what a hit scored
+/// outrank facts, and facts promoted lessons, whatever matched better. So the tier is the whole of a rank and what a hit scored
 /// the fraction under it ([`rank_in`]).
 fn tier_of(kind: &str) -> f64 {
     match kind {
         KIND_DIRECTIVE => 0.0,
         KIND_FACT => 1.0,
         KIND_LESSON => 2.0,
-        "document" => TIER_DOCUMENT,
-        _ => 4.0,
+        _ => 3.0,
     }
 }
-const TIER_DOCUMENT: f64 = 3.0;
 
 /// How many candidates each side of a search brings before the two are
 /// fused, or the limit asked for if that is more. A hit found on both sides
@@ -406,58 +371,14 @@ fn by_rank(a: &RecallHit, b: &RecallHit) -> std::cmp::Ordering {
         .unwrap_or(std::cmp::Ordering::Equal)
 }
 
-/// The best chunk per record, nearest first, as `(id, offset, len)`. A
-/// document matching in three places is one hit at its nearest chunk, not
-/// three.
-fn nearest_by_source<'a>(
-    vectors: impl IntoIterator<Item = &'a Neighbour>,
-    table: &str,
-) -> Vec<(&'a str, i64, i64)> {
+/// The memories the index found, nearest first, each once however many of its
+/// chunks are near.
+fn nearest_memories(vectors: &[Neighbour]) -> Vec<&str> {
     let mut seen = std::collections::HashSet::new();
     vectors
-        .into_iter()
-        .filter(|n| n.source_table == table && seen.insert(n.source_id.as_str()))
-        .map(|n| (n.source_id.as_str(), n.offset, n.len))
-        .collect()
-}
-
-/// What a document is embedded as. The title carries real meaning and is
-/// worth indexing — but the corpus's own documents start with the title as an
-/// H1, and prepending it again puts it in the snippet twice.
-pub fn embed_text(title: &str, body: &str) -> String {
-    if title.is_empty() {
-        return body.to_string();
-    }
-    let head = body.trim_start().trim_start_matches('#').trim_start();
-    if head.starts_with(title) {
-        return body.to_string();
-    }
-    format!("{title}\n\n{body}")
-}
-
-/// The text a vector hit actually matched, read back out of the record. The
-/// embedder indexes a document as title then body, so offsets index that.
-fn span_of(title: &str, body: &str, offset: i64, len: i64) -> String {
-    let text = embed_text(title, body);
-    let start = (offset.max(0) as usize).min(text.len());
-    let end = ((offset + len).max(0) as usize).min(text.len());
-    // Offsets came from this text, but a record edited since indexing may be
-    // shorter; falling back to the head is better than panicking on a slice.
-    let slice = text.get(start..end).unwrap_or("");
-    let slice = if slice.trim().is_empty() {
-        &text
-    } else {
-        slice
-    };
-    slice.trim().chars().take(400).collect()
-}
-
-/// The words a title, slug or query names, lowercased, for matching one
-/// against another. Words under three characters name nothing on their own.
-fn name_words(text: &str) -> std::collections::HashSet<String> {
-    text.split(|c: char| !c.is_alphanumeric())
-        .filter(|w| w.chars().count() >= 3)
-        .map(str::to_lowercase)
+        .iter()
+        .filter(|n| n.source_table == "memory" && seen.insert(n.source_id.as_str()))
+        .map(|n| n.source_id.as_str())
         .collect()
 }
 
@@ -477,22 +398,8 @@ impl Store {
         self.conn.lock().unwrap()
     }
 
-    /// Every channel with something to embed.
-    pub fn embedded_channels(&self) -> Result<Vec<String>> {
-        let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare(
-            "SELECT channel FROM memory WHERE deleted = 0
-             UNION
-             SELECT channel FROM document WHERE deleted = 0 AND format = 'markdown'
-             ORDER BY channel",
-        )?;
-        let rows = stmt
-            .query_map([], |r| r.get(0))?
-            .collect::<std::result::Result<_, _>>()?;
-        Ok(rows)
-    }
-
-    /// Channels that hold memories at all, for a node without channel keys.
+    /// Channels that hold memories at all: what there is to embed, and what a
+    /// node without channel keys knows of.
     pub fn memory_channels(&self) -> Result<Vec<String>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare("SELECT DISTINCT channel FROM memory WHERE deleted = 0")?;
@@ -705,208 +612,6 @@ impl Store {
         Ok(change)
     }
 
-    /// Check a document edit precondition and write its replicated change
-    /// while holding the store's single writer transaction. `archived` and
-    /// `pinned` of `None` keep whatever the document already was.
-    #[allow(clippy::too_many_arguments)]
-    pub fn write_document_change(
-        &self,
-        site: &str,
-        channel: &str,
-        slug: &str,
-        kind: &str,
-        title: &str,
-        body: &str,
-        hash: &str,
-        if_hash: Option<&str>,
-        create_only: bool,
-        new_id: &str,
-        archived: Option<bool>,
-        pinned: Option<bool>,
-    ) -> Result<DocumentWrite> {
-        let mut conn = self.conn.lock().unwrap();
-        let tx = conn.transaction()?;
-        let existing = tx
-            .query_row(
-                "SELECT * FROM document WHERE channel = ?1 AND slug = ?2 AND deleted = 0
-                 ORDER BY hlc_ms DESC, hlc_ctr DESC LIMIT 1",
-                params![channel, slug],
-                DocumentRow::from_row,
-            )
-            .optional()?;
-        let hash_mismatch = if_hash
-            .is_some_and(|want| existing.as_ref().map(|cur| cur.hash.as_str()) != Some(want));
-        if (create_only && existing.is_some()) || hash_mismatch {
-            let (hash, body) = existing.map(|cur| (cur.hash, cur.body)).unwrap_or_default();
-            return Ok(DocumentWrite::Conflict { hash, body });
-        }
-        // Markdown over an HTML document converts it: the same row, and the
-        // generation it served retired after the document change, as an HTML
-        // replacement retires its predecessor.
-        let (old_chunk_ids, old_file_ids) = match existing.as_ref().filter(|d| d.format == "html") {
-            Some(current) => generation_ids(&tx, channel, &current.id, &current.hash)?,
-            None => Default::default(),
-        };
-
-        let now = now_ms();
-        let mut row = DocumentRow {
-            id: existing
-                .as_ref()
-                .map(|d| d.id.clone())
-                .unwrap_or_else(|| new_id.to_string()),
-            channel: channel.to_string(),
-            slug: slug.to_string(),
-            kind: kind.to_string(),
-            title: title.to_string(),
-            body: body.to_string(),
-            hash: hash.to_string(),
-            format: "markdown".to_string(),
-            entry_path: None,
-            source_name: None,
-            site: site.to_string(),
-            hlc_ms: 0,
-            deleted: 0,
-            archived: archived
-                .map(i64::from)
-                .or(existing.as_ref().map(|d| d.archived))
-                .unwrap_or(0),
-            pinned: pinned
-                .map(i64::from)
-                .or(existing.as_ref().map(|d| d.pinned))
-                .unwrap_or(0),
-            created_ms: existing.as_ref().map(|d| d.created_ms).unwrap_or(now),
-            updated_ms: now,
-        };
-        let change = tracon_sync::apply::write_change_in_tx(
-            &tx,
-            site,
-            channel,
-            "document",
-            ChangeOp::Upsert,
-            &row.id,
-            row.to_change_row(),
-            now,
-        )
-        .map_err(sync_err)?;
-        row.hlc_ms = change.hlc_ms;
-        let mut changes = vec![change];
-        changes.extend(
-            tombstone_generation(&tx, site, channel, old_chunk_ids, old_file_ids, now)
-                .map_err(sync_err)?,
-        );
-        tx.commit()?;
-        Ok(DocumentWrite::Written {
-            row: Box::new(row),
-            changes,
-        })
-    }
-
-    /// Change only an existing document's archive flag, preserving its format,
-    /// content identity, and bundle generation.
-    pub fn set_document_archived_change(
-        &self,
-        site: &str,
-        channel: &str,
-        slug: &str,
-        archived: bool,
-        if_hash: Option<&str>,
-    ) -> Result<DocumentWrite> {
-        let mut conn = self.conn.lock().unwrap();
-        let tx = conn.transaction()?;
-        let Some(mut row) = tx
-            .query_row(
-                "SELECT * FROM document WHERE channel = ?1 AND slug = ?2 AND deleted = 0
-                 ORDER BY hlc_ms DESC, hlc_ctr DESC LIMIT 1",
-                params![channel, slug],
-                DocumentRow::from_row,
-            )
-            .optional()?
-        else {
-            return Ok(DocumentWrite::Conflict {
-                hash: String::new(),
-                body: String::new(),
-            });
-        };
-        if if_hash.is_some_and(|want| want != row.hash) {
-            return Ok(DocumentWrite::Conflict {
-                hash: row.hash,
-                body: row.body,
-            });
-        }
-        row.archived = i64::from(archived);
-        row.updated_ms = now_ms();
-        let change = tracon_sync::apply::write_change_in_tx(
-            &tx,
-            site,
-            channel,
-            "document",
-            ChangeOp::Upsert,
-            &row.id,
-            row.to_change_row(),
-            row.updated_ms,
-        )
-        .map_err(sync_err)?;
-        row.hlc_ms = change.hlc_ms;
-        tx.commit()?;
-        Ok(DocumentWrite::Written {
-            row: Box::new(row),
-            changes: vec![change],
-        })
-    }
-
-    /// Change only an existing document's pinned flag, preserving its format,
-    /// content identity, and bundle generation.
-    pub fn set_document_pinned_change(
-        &self,
-        site: &str,
-        channel: &str,
-        slug: &str,
-        pinned: bool,
-        if_hash: Option<&str>,
-    ) -> Result<DocumentWrite> {
-        let mut conn = self.conn.lock().unwrap();
-        let tx = conn.transaction()?;
-        let Some(mut row) = tx
-            .query_row(
-                "SELECT * FROM document WHERE channel = ?1 AND slug = ?2 AND deleted = 0
-                 ORDER BY hlc_ms DESC, hlc_ctr DESC LIMIT 1",
-                params![channel, slug],
-                DocumentRow::from_row,
-            )
-            .optional()?
-        else {
-            return Ok(DocumentWrite::Conflict {
-                hash: String::new(),
-                body: String::new(),
-            });
-        };
-        if if_hash.is_some_and(|want| want != row.hash) {
-            return Ok(DocumentWrite::Conflict {
-                hash: row.hash,
-                body: row.body,
-            });
-        }
-        row.pinned = i64::from(pinned);
-        row.updated_ms = now_ms();
-        let change = tracon_sync::apply::write_change_in_tx(
-            &tx,
-            site,
-            channel,
-            "document",
-            ChangeOp::Upsert,
-            &row.id,
-            row.to_change_row(),
-            row.updated_ms,
-        )
-        .map_err(sync_err)?;
-        row.hlc_ms = change.hlc_ms;
-        tx.commit()?;
-        Ok(DocumentWrite::Written {
-            row: Box::new(row),
-            changes: vec![change],
-        })
-    }
-
     /// Validate and atomically install one immutable HTML bundle generation.
     ///
     /// Bundle records precede the document change; prior-generation tombstones
@@ -917,7 +622,6 @@ impl Store {
     #[allow(clippy::too_many_arguments)]
     pub fn write_html_document_change(
         &self,
-        kinds: &[crate::config::DocKind],
         site: &str,
         channel: &str,
         slug: &str,
@@ -935,7 +639,7 @@ impl Store {
         {
             return Err(HtmlWriteError::InvalidSourceName);
         }
-        let bundle = validate_bundle(kinds, slug, entry_path, files)?;
+        let bundle = validate_bundle(slug, entry_path, files)?;
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
         let existing = tx
@@ -1020,7 +724,7 @@ impl Store {
             id: document_id,
             channel: channel.to_string(),
             slug: slug.to_string(),
-            kind: kind_of(kinds, slug).to_string(),
+            kind: kind_of(slug).to_string(),
             title: bundle.title,
             body: bundle.entry_html,
             hash: bundle.hash,
@@ -1064,65 +768,6 @@ impl Store {
 
         tx.commit()?;
         Ok((row, changes))
-    }
-
-    /// Tombstone a document and the current HTML generation in one commit.
-    /// Markdown documents still produce exactly one document tombstone.
-    /// `if_hash` is the caller's precondition: the hash it last read.
-    pub fn delete_document_change(
-        &self,
-        site: &str,
-        channel: &str,
-        slug: &str,
-        if_hash: Option<&str>,
-    ) -> Result<DocumentDelete> {
-        let mut conn = self.conn.lock().unwrap();
-        let tx = conn.transaction()?;
-        let Some(existing) = tx
-            .query_row(
-                "SELECT * FROM document WHERE channel = ?1 AND slug = ?2 AND deleted = 0
-                 ORDER BY hlc_ms DESC, hlc_ctr DESC LIMIT 1",
-                params![channel, slug],
-                DocumentRow::from_row,
-            )
-            .optional()?
-        else {
-            return Ok(match if_hash {
-                Some(_) => DocumentDelete::Conflict {
-                    hash: String::new(),
-                    body: String::new(),
-                },
-                None => DocumentDelete::Missing,
-            });
-        };
-        if if_hash.is_some_and(|want| want != existing.hash) {
-            return Ok(DocumentDelete::Conflict {
-                hash: existing.hash,
-                body: existing.body,
-            });
-        }
-        let (chunk_ids, file_ids) = match existing.format.as_str() {
-            "html" => generation_ids(&tx, channel, &existing.id, &existing.hash)?,
-            _ => Default::default(),
-        };
-
-        let now = now_ms();
-        let mut changes = vec![tracon_sync::apply::write_change_in_tx(
-            &tx,
-            site,
-            channel,
-            "document",
-            ChangeOp::Delete,
-            &existing.id,
-            Value::Null,
-            now,
-        )
-        .map_err(sync_err)?];
-        changes.extend(
-            tombstone_generation(&tx, site, channel, chunk_ids, file_ids, now).map_err(sync_err)?,
-        );
-        tx.commit()?;
-        Ok(DocumentDelete::Deleted(changes))
     }
 
     pub fn apply_changes(
@@ -1324,7 +969,7 @@ impl Store {
             media_types.insert(path.clone(), media_type);
             html_files.push(HtmlFile { path, bytes });
         }
-        let validated = validate_bundle(&[], &document.slug, entry_path, html_files)
+        let validated = validate_bundle(&document.slug, entry_path, html_files)
             .map_err(|error| HtmlReadError::Corrupt(error.to_string()))?;
         if validated.hash != document.hash || validated.entry_html != document.body {
             return Err(HtmlReadError::Corrupt(
@@ -1371,46 +1016,20 @@ impl Store {
         Ok(dedupe_slugs(rows))
     }
 
-    /// Every live document and memory body on this node, as
-    /// `(table, id, channel, body)`, for the embedder to reconcile its index
-    /// against. Tombstones are excluded: a deleted record must leave no vector
-    /// behind, and `index_record` forgets one whose body has gone.
-    pub fn rows_to_embed(&self) -> Result<Vec<(String, String, String, String)>> {
+    /// Every live memory on this node, as `(id, channel, body)`, for the
+    /// embedder to reconcile its index against. Tombstones are excluded: a
+    /// deleted record must leave no vector behind, and `index_record` forgets
+    /// one whose body has gone.
+    pub fn rows_to_embed(&self) -> Result<Vec<(String, String, String)>> {
         let conn = self.conn.lock().unwrap();
-        let mut out = Vec::new();
-        let mut stmt = conn.prepare(
-            "SELECT id, channel, title, body FROM document
-             WHERE deleted = 0 AND format = 'markdown'",
-        )?;
-        let rows = stmt.query_map([], |r| {
-            let title: String = r.get(2)?;
-            let body: String = r.get(3)?;
-            Ok((
-                "document".to_string(),
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                embed_text(&title, &body),
-            ))
-        })?;
-        for row in rows {
-            out.push(row?);
-        }
         let mut stmt = conn.prepare(
             "SELECT id, channel, body FROM memory
              WHERE deleted = 0 AND state IN ('active', 'promoted')",
         )?;
-        let rows = stmt.query_map([], |r| {
-            Ok((
-                "memory".to_string(),
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-            ))
-        })?;
-        for row in rows {
-            out.push(row?);
-        }
-        Ok(out)
+        let rows = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(rows)
     }
 
     /// Rebuild the document and memory full-text indexes where they no longer
@@ -1431,232 +1050,6 @@ impl Store {
             }
         }
         Ok(repaired)
-    }
-
-    /// Documents matching free text, with a snippet, best first.
-    pub fn doc_search(
-        &self,
-        channel: Option<&str>,
-        kind: Option<KindFilter<'_>>,
-        text: &str,
-        limit: usize,
-    ) -> Result<Vec<RecallHit>> {
-        self.doc_search_hybrid(channel, kind, text, limit, &[])
-    }
-
-    /// The same, fused with the vector index's neighbours, each side weighing
-    /// the same ([`fuse`]). With no `vectors` the order is the keyword one.
-    ///
-    /// `kind` is decided from each slug against the configured kinds, not
-    /// from the kind stored with the row, which is only what it classified
-    /// as when it was written.
-    pub fn doc_search_hybrid(
-        &self,
-        channel: Option<&str>,
-        kind: Option<KindFilter<'_>>,
-        text: &str,
-        limit: usize,
-        vectors: &[Neighbour],
-    ) -> Result<Vec<RecallHit>> {
-        // One list per model: channels searched together may each be on
-        // their own, and distances from two models cannot be compared.
-        let mut near: Vec<Vec<(&str, i64, i64)>> = Vec::new();
-        for (at, neighbour) in vectors.iter().enumerate() {
-            if vectors[..at].iter().any(|n| n.model == neighbour.model) {
-                continue;
-            }
-            let of_model = vectors.iter().filter(|n| n.model == neighbour.model);
-            near.push(nearest_by_source(of_model, "document"));
-        }
-        let q = fts_query(text);
-        if q.is_empty() && near.is_empty() {
-            return Ok(Vec::new());
-        }
-        // Scoped: `doc_by_id` below takes the same lock, and this mutex is not
-        // reentrant.
-        let mut hits: Vec<RecallHit> = {
-            let conn = self.conn.lock().unwrap();
-            let mut stmt = conn.prepare(
-                "SELECT d.id, d.slug, d.title, d.format, snippet(document_fts, 1, '', '', '…', 14) AS snip, bm25(document_fts) AS score
-                 FROM document_fts JOIN document d ON d.rowid = document_fts.rowid
-                 WHERE document_fts MATCH ?1 AND d.deleted = 0 AND d.archived = 0
-                   AND (?2 IS NULL OR d.channel = ?2)
-                 ORDER BY score LIMIT ?3",
-            )?;
-            // Filtered by kind after the query, so the limit is applied
-            // after the filter.
-            let candidates = limit.max(CANDIDATES);
-            let sql_limit = if kind.is_some() {
-                -1
-            } else {
-                candidates as i64
-            };
-            let rows: Vec<RecallHit> = stmt
-                .query_map(params![q, channel, sql_limit], |r| {
-                    Ok(RecallHit {
-                        kind: "document".into(),
-                        id: r.get(0)?,
-                        slug: Some(r.get(1)?),
-                        title: Some(r.get(2)?),
-                        format: Some(r.get(3)?),
-                        text: r.get(4)?,
-                        scope: None,
-                        confidence: None,
-                        rank: TIER_DOCUMENT,
-                        correction_pending: None,
-                    })
-                })?
-                .collect::<std::result::Result<Vec<RecallHit>, _>>()?;
-            rows.into_iter()
-                .filter(|hit| {
-                    kind.is_none_or(|k| hit.slug.as_deref().is_some_and(|slug| k.admits(slug)))
-                })
-                .take(candidates)
-                .collect()
-        };
-        self.fuse_documents(&mut hits, &near, channel, kind)?;
-        self.rank_named_first(&mut hits, channel, kind, text)?;
-        hits.truncate(limit);
-        Ok(hits)
-    }
-
-    /// Rank `hits`, in keyword order, together with the vector index's
-    /// neighbours, a list for each model that found some, adding the ones keywords missed: the entire reason for
-    /// having vectors.
-    fn fuse_documents(
-        &self,
-        hits: &mut Vec<RecallHit>,
-        near: &[Vec<(&str, i64, i64)>],
-        channel: Option<&str>,
-        kind: Option<KindFilter<'_>>,
-    ) -> Result<()> {
-        let keyword: Vec<String> = hits.iter().map(|h| h.id.clone()).collect();
-        let mut lists = Vec::new();
-        for of_model in near {
-            let mut alike = Vec::new();
-            for (id, offset, len) in of_model {
-                if keyword.iter().any(|k| k == id) {
-                    alike.push(*id);
-                    continue;
-                }
-                let Some(row) = self.doc_by_id(id)? else {
-                    continue;
-                };
-                // Only Markdown is embedded, and a vector left from before a
-                // document became HTML would slice its new body at old offsets.
-                if row.deleted != 0
-                    || row.archived != 0
-                    || row.format != "markdown"
-                    || channel.is_some_and(|c| c != row.channel)
-                    || kind.is_some_and(|k| !k.admits(&row.slug))
-                {
-                    continue;
-                }
-                alike.push(*id);
-                hits.push(RecallHit {
-                    kind: "document".into(),
-                    id: row.id.clone(),
-                    slug: Some(row.slug),
-                    title: Some(row.title.clone()),
-                    format: Some(row.format),
-                    text: span_of(&row.title, &row.body, *offset, *len),
-                    scope: None,
-                    confidence: None,
-                    rank: TIER_DOCUMENT,
-                    correction_pending: None,
-                });
-            }
-            lists.push((1.0, alike));
-        }
-        lists.push((1.0, keyword.iter().map(String::as_str).collect()));
-        let score = fuse(&lists);
-        for h in hits.iter_mut() {
-            h.rank = rank_in(TIER_DOCUMENT, score.get(&h.id).copied().unwrap_or(0.0));
-        }
-        // Stable, so where the two sides tie the keyword match goes first.
-        hits.sort_by(by_rank);
-        Ok(())
-    }
-
-    /// Put the documents a query names first: those whose title or slug holds
-    /// every significant word of it. bm25 weighs a word in a short title no
-    /// more than the same word repeated through long bodies, and a slug is not
-    /// indexed at all, so searching for `runbook` or `note-deploy-runbook` could
-    /// return everything but "Deploy runbook". This reads titles and
-    /// slugs directly, so it holds even where the full-text index has drifted.
-    fn rank_named_first(
-        &self,
-        hits: &mut Vec<RecallHit>,
-        channel: Option<&str>,
-        kind: Option<KindFilter<'_>>,
-        text: &str,
-    ) -> Result<()> {
-        let wanted = name_words(text);
-        if wanted.is_empty() {
-            return Ok(());
-        }
-        let named: Vec<(String, String, String)> = {
-            let conn = self.conn.lock().unwrap();
-            let mut stmt = conn.prepare(
-                "SELECT id, slug, title FROM document
-                 WHERE deleted = 0 AND archived = 0
-                   AND (?1 IS NULL OR channel = ?1)",
-            )?;
-            let rows = stmt
-                .query_map(params![channel], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-                .collect::<std::result::Result<Vec<(String, String, String)>, _>>()?;
-            rows.into_iter()
-                .filter(|(_, slug, _)| kind.is_none_or(|k| k.admits(slug)))
-                .filter(|(_, slug, title)| {
-                    let mut have = name_words(title);
-                    have.extend(name_words(slug));
-                    wanted.iter().all(|w| have.contains(w))
-                })
-                .collect()
-        };
-        if named.is_empty() {
-            return Ok(());
-        }
-        let ids: std::collections::HashSet<&str> =
-            named.iter().map(|(id, ..)| id.as_str()).collect();
-        for (id, ..) in &named {
-            if hits.iter().any(|h| &h.id == id) {
-                continue;
-            }
-            let Some(row) = self.doc_by_id(id)? else {
-                continue;
-            };
-            hits.push(RecallHit {
-                kind: "document".into(),
-                id: row.id.clone(),
-                slug: Some(row.slug),
-                title: Some(row.title.clone()),
-                format: Some(row.format),
-                text: span_of(&row.title, &row.body, 0, 0),
-                scope: None,
-                confidence: None,
-                rank: TIER_DOCUMENT,
-                correction_pending: None,
-            });
-        }
-        // Named documents keep their order among themselves and go just ahead
-        // of the best of the rest, so the tier they share with other documents
-        // in recall is unchanged.
-        let floor = hits
-            .iter()
-            .filter(|h| !ids.contains(h.id.as_str()))
-            .map(|h| h.rank)
-            .fold(TIER_DOCUMENT, f64::min);
-        hits.sort_by(|a, b| {
-            let (an, bn) = (ids.contains(a.id.as_str()), ids.contains(b.id.as_str()));
-            bn.cmp(&an).then(by_rank(a, b))
-        });
-        let count = ids.len();
-        for (i, h) in hits.iter_mut().take(count).enumerate() {
-            // Together less than half a tier, however many are named.
-            h.rank = floor - 0.5 * (count - i) as f64 / count as f64;
-        }
-        Ok(())
     }
 
     // ---- memory ----
@@ -1737,9 +1130,8 @@ impl Store {
         Ok(rows)
     }
 
-    /// Ranked recall across memories and documents: directives first, then
-    /// facts by confidence and age, then promoted lessons, then documents by
-    /// relevance; episodes only when asked for. Scope narrows to what the
+    /// Ranked recall across memories: directives first, then facts by
+    /// confidence and age, then promoted lessons; episodes only when asked for. Scope narrows to what the
     /// session can see: its own, its project's, the client's, the global.
     #[allow(clippy::too_many_arguments)]
     pub fn recall(
@@ -1770,7 +1162,7 @@ impl Store {
         limit: usize,
         vectors: &[Neighbour],
     ) -> Result<Vec<RecallHit>> {
-        let near = nearest_by_source(vectors, "memory");
+        let near = nearest_memories(vectors);
         let q = fts_query(text);
         if q.is_empty() && near.is_empty() {
             return Ok(Vec::new());
@@ -1801,9 +1193,6 @@ impl Store {
                 self.hits.push(RecallHit {
                     kind: row.kind,
                     id: row.id,
-                    slug: None,
-                    title: None,
-                    format: None,
                     text: row.body,
                     scope: Some(row.scope),
                     confidence: Some(row.confidence),
@@ -1847,7 +1236,7 @@ impl Store {
             let mut stmt = conn.prepare(&format!(
                 "SELECT m.* FROM memory m WHERE m.id = ?1 AND {visible}"
             ))?;
-            for (id, ..) in &near {
+            for id in &near {
                 let row = stmt
                     .query_row(
                         params![id, channel, project_id, session_id],
@@ -1894,9 +1283,6 @@ impl Store {
                     .query_row(params![h.id, channel], |r| r.get(0))
                     .optional()?;
             }
-        }
-        if want("document") {
-            hits.extend(self.doc_search_hybrid(Some(channel), None, text, limit, vectors)?);
         }
         hits.sort_by(by_rank);
         hits.truncate(limit);
@@ -2108,87 +1494,24 @@ mod tests {
     }
 
     #[test]
-    fn a_word_in_the_title_or_slug_ranks_that_document_first() {
+    fn a_drifted_search_index_is_repaired() {
         let s = Store::open_in_memory().unwrap();
-        // Long bodies that say the word over and over outweigh a short title
-        // in bm25 alone.
-        let chatter = "we follow the runbook daily and the runbook steps find things; ".repeat(20);
-        for i in 0..4 {
-            s.write_change(
-                "A",
-                "personal",
-                "document",
-                ChangeOp::Upsert,
-                &format!("chatter{i}"),
-                doc(
-                    "personal",
-                    &format!("repo-chatter{i}"),
-                    "repo",
-                    &format!("Chatter {i}"),
-                    &chatter,
-                ),
-            )
-            .unwrap();
-        }
-        s.write_change(
-            "A",
-            "personal",
-            "document",
-            ChangeOp::Upsert,
-            "named",
-            doc(
-                "personal",
-                "note-deploy-runbook",
-                "note",
-                "Deploy runbook",
-                "A list.",
-            ),
-        )
-        .unwrap();
-        for query in ["runbook", "Deploy runbook", "note-deploy-runbook"] {
-            let hits = s.doc_search(Some("personal"), None, query, 2).unwrap();
-            assert_eq!(hits[0].id, "named", "{query}: {hits:?}");
-        }
-        // Not every word named: the title is no better than any other match.
-        let hits = s
-            .doc_search(Some("personal"), None, "runbook chatter", 5)
-            .unwrap();
-        assert_ne!(hits[0].id, "named");
-
-        // Found by its title even when the full-text index has lost it.
-        let rowid: i64 = s
-            .conn()
-            .query_row("SELECT rowid FROM document WHERE id = 'named'", [], |r| {
-                r.get(0)
-            })
-            .unwrap();
+        remember(&s, "m1", KIND_FACT, "the runbook", 0.9);
         s.conn()
             .execute(
-                "INSERT INTO document_fts(document_fts, rowid, title, body)
-                 VALUES ('delete', ?1, 'Deploy runbook', 'A list.')",
-                [rowid],
+                "INSERT INTO memory_fts(memory_fts, rowid, body)
+                 SELECT 'delete', rowid, body FROM memory WHERE id = 'm1'",
+                [],
             )
             .unwrap();
-        let hits = s.doc_search(Some("personal"), None, "runbook", 2).unwrap();
-        assert_eq!(hits[0].id, "named");
-        assert_eq!(hits[0].text, "Deploy runbook\n\nA list.");
-
-        // And the repair puts it back in the index.
+        assert!(recalled(&s, "runbook", 5, &[]).is_empty());
         assert!(s.repair_search_index().unwrap());
         assert!(!s.repair_search_index().unwrap());
-        let indexed: i64 = s
-            .conn()
-            .query_row(
-                "SELECT count(*) FROM document_fts WHERE document_fts MATCH 'deploy'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(indexed, 1);
+        assert_eq!(recalled(&s, "runbook", 5, &[]), ["m1"]);
     }
 
     #[test]
-    fn documents_are_read_by_slug_searched_and_deduplicated() {
+    fn documents_are_read_by_slug_and_deduplicated() {
         let s = Store::open_in_memory().unwrap();
         s.write_change(
             "A",
@@ -2228,18 +1551,6 @@ mod tests {
             "run just test to test"
         );
         assert!(s.doc_get("work", "guide-workspace").unwrap().is_none());
-        let hits = s
-            .doc_search(Some("personal"), None, "how do I test?", 5)
-            .unwrap();
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].slug.as_deref(), Some("guide-workspace"));
-        assert!(hits[0].text.contains("test"));
-        let kinds = crate::config::default_doc_kinds();
-        let refs = KindFilter {
-            kinds: &kinds,
-            kind: "ref",
-        };
-        assert_eq!(s.doc_search(None, Some(refs), "flux", 5).unwrap().len(), 1);
         assert_eq!(s.doc_list(Some("personal")).unwrap().len(), 2);
         // A second site created the same slug later: the list shows one, the newer.
         s.write_change(
@@ -2375,34 +1686,36 @@ mod tests {
         assert_eq!(ids[0], "surer");
     }
 
+    /// Documents are kept elsewhere: one stored here never answers a recall,
+    /// by word or by a vector left over, even when asked for by name.
     #[test]
-    fn documents_named_by_the_query_stay_in_their_tier() {
+    fn a_stored_document_is_never_recalled() {
         let s = Store::open_in_memory().unwrap();
-        remember(&s, "lesson", KIND_LESSON, "read the runbook", 0.5);
-        for i in 0..150 {
-            s.write_change(
-                "A",
+        remember(&s, "fact", KIND_FACT, "read the runbook", 0.5);
+        s.write_change(
+            "A",
+            "personal",
+            "document",
+            ChangeOp::Upsert,
+            "d1",
+            doc(
                 "personal",
-                "document",
-                ChangeOp::Upsert,
-                &format!("d{i}"),
-                doc(
-                    "personal",
-                    &format!("note-runbook-{i}"),
-                    "note",
-                    &format!("Runbook {i}"),
-                    "steps",
-                ),
-            )
-            .unwrap();
-        }
-        let ids = recalled(&s, "runbook", 200, &[]);
-        assert_eq!(ids[0], "lesson");
-        assert_eq!(ids.len(), 151);
+                "note-runbook",
+                "note",
+                "Runbook",
+                "runbook steps",
+            ),
+        )
+        .unwrap();
+        let vectors = [near("document", "d1")];
+        assert_eq!(recalled(&s, "runbook", 5, &vectors), ["fact"]);
+        let kinds = ["document".to_string()];
+        let asked = s.recall_hybrid("personal", "runbook", None, None, Some(&kinds), 5, &vectors);
+        assert!(asked.unwrap().is_empty());
     }
 
     #[test]
-    fn recall_ranks_directives_then_facts_by_confidence_and_age_then_lessons_then_documents() {
+    fn recall_ranks_directives_then_facts_by_confidence_and_age_then_lessons() {
         let s = Store::open_in_memory().unwrap();
         let now = now_ms();
         s.write_change(
@@ -2524,29 +1837,13 @@ mod tests {
             ),
         )
         .unwrap();
-        s.write_change(
-            "A",
-            "personal",
-            "document",
-            ChangeOp::Upsert,
-            "d1",
-            doc(
-                "personal",
-                "guide-testing",
-                "guide",
-                "Testing",
-                "how the tests are run",
-            ),
-        )
-        .unwrap();
-
         let hits = s
             .recall("personal", "test", Some("p1"), Some("s1"), None, 10)
             .unwrap();
         let kinds: Vec<&str> = hits.iter().map(|h| h.kind.as_str()).collect();
         assert_eq!(
             kinds,
-            vec!["directive", "fact", "fact", "lesson", "document"],
+            vec!["directive", "fact", "fact", "lesson"],
             "{hits:#?}"
         );
         assert_eq!(
@@ -2614,7 +1911,6 @@ mod tests {
         ];
         let (created, changes) = store
             .write_html_document_change(
-                &[],
                 "node-a",
                 "personal",
                 "ref-demo",
@@ -2633,11 +1929,6 @@ mod tests {
             created.body,
             "<title>First</title><script src=\"app.js\"></script>"
         );
-        assert!(store
-            .rows_to_embed()
-            .unwrap()
-            .iter()
-            .all(|(table, id, ..)| table != "document" || id != &created.id));
         let document_ix = changes
             .iter()
             .position(|change| change.table == "document")
@@ -2650,7 +1941,6 @@ mod tests {
             .any(|change| change.table == "document_bundle_chunk"));
 
         let stale = store.write_html_document_change(
-            &[],
             "node-a",
             "personal",
             "ref-demo",
@@ -2667,9 +1957,8 @@ mod tests {
         );
         assert!(matches!(stale, Err(HtmlWriteError::Conflict { .. })));
 
-        let (replaced, changes) = store
+        let (_, changes) = store
             .write_html_document_change(
-                &[],
                 "node-a",
                 "personal",
                 "ref-demo",
@@ -2701,163 +1990,25 @@ mod tests {
             )
             .unwrap();
         assert_eq!(retired_files, 2);
-        drop(conn);
-        let DocumentDelete::Deleted(deleted) = store
-            .delete_document_change("node-a", "personal", "ref-demo", None)
-            .unwrap()
-        else {
-            panic!("expected a delete");
-        };
-        assert_eq!(deleted[0].table, "document");
-        assert_eq!(deleted.len(), 3);
-        assert!(store.doc_get("personal", "ref-demo").unwrap().is_none());
-        let conn = store.conn();
-        let live_generation_rows: i64 = conn
-            .query_row(
-                "SELECT
-                    (SELECT COUNT(*) FROM document_bundle_file
-                     WHERE document_hash = ?1 AND deleted = 0) +
-                    (SELECT COUNT(*) FROM document_bundle_chunk
-                     WHERE document_hash = ?1 AND deleted = 0)",
-                [&replaced.hash],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(live_generation_rows, 0);
-    }
-
-    fn live_generation_rows(store: &Store, hash: &str) -> i64 {
-        store
-            .conn()
-            .query_row(
-                "SELECT
-                    (SELECT COUNT(*) FROM document_bundle_file
-                     WHERE document_hash = ?1 AND deleted = 0) +
-                    (SELECT COUNT(*) FROM document_bundle_chunk
-                     WHERE document_hash = ?1 AND deleted = 0)",
-                [hash],
-                |row| row.get(0),
-            )
-            .unwrap()
-    }
-
-    fn two_file_html(store: &Store, slug: &str) -> DocumentRow {
-        let (row, _) = store
-            .write_html_document_change(
-                &[],
-                "node-a",
-                "personal",
-                slug,
-                "demo",
-                "index.html",
-                vec![
-                    HtmlFile {
-                        path: "index.html".into(),
-                        bytes: b"<title>Plan</title><script src=\"app.js\"></script>".to_vec(),
-                    },
-                    HtmlFile {
-                        path: "app.js".into(),
-                        bytes: vec![b'x'; CHUNK_BYTES + 1],
-                    },
-                ],
-                None,
-                true,
-                Some(true),
-                Some(true),
-            )
-            .unwrap();
-        row
-    }
-
-    #[test]
-    fn markdown_over_html_converts_in_place_and_then_retires_the_generation() {
-        let store = Store::open_in_memory().unwrap();
-        let html = two_file_html(&store, "plan-hdr");
-        assert_eq!((html.archived, html.pinned), (1, 1));
-        assert!(live_generation_rows(&store, &html.hash) > 0);
-
-        let stale = store
-            .write_document_change(
-                "node-a",
-                "personal",
-                "plan-hdr",
-                "plan",
-                "Plan",
-                "# Plan",
-                "md-hash",
-                Some("stale"),
-                false,
-                "unused",
-                None,
-                None,
-            )
-            .unwrap();
-        assert!(matches!(stale, DocumentWrite::Conflict { ref hash, .. } if *hash == html.hash));
-
-        let DocumentWrite::Written { row, changes } = store
-            .write_document_change(
-                "node-a",
-                "personal",
-                "plan-hdr",
-                "plan",
-                "Plan",
-                "# Plan",
-                "md-hash",
-                Some(&html.hash),
-                false,
-                "unused",
-                None,
-                None,
-            )
-            .unwrap()
-        else {
-            panic!("expected a write");
-        };
-        assert_eq!(row.id, html.id);
-        assert_eq!(row.format, "markdown");
-        assert_eq!((row.archived, row.pinned), (1, 1));
-        assert_eq!(row.created_ms, html.created_ms);
-        assert_eq!(
-            (row.entry_path.as_deref(), row.source_name.as_deref()),
-            (None, None)
-        );
-        // The document change, then nothing but the old generation's
-        // tombstones: a peer never sees a document whose files are gone.
-        assert_eq!(changes[0].table, "document");
-        assert_eq!(changes[0].op, ChangeOp::Upsert);
-        assert!(changes.len() > 1);
-        assert!(changes[1..].iter().all(|c| c.op == ChangeOp::Delete
-            && matches!(
-                c.table.as_str(),
-                "document_bundle_file" | "document_bundle_chunk"
-            )));
-        assert_eq!(live_generation_rows(&store, &html.hash), 0);
-        let read = store.doc_get("personal", "plan-hdr").unwrap().unwrap();
-        assert_eq!((read.format.as_str(), read.archived), ("markdown", 1));
     }
 
     #[test]
     fn html_over_markdown_converts_in_place_and_honours_its_hash() {
         let store = Store::open_in_memory().unwrap();
-        let DocumentWrite::Written { row: md, .. } = store
-            .write_document_change(
+        let mut flagged = doc("personal", "guide-flip", "guide", "Flip", "# Flip");
+        flagged["archived"] = json!(1);
+        flagged["pinned"] = json!(1);
+        store
+            .write_change(
                 "node-a",
                 "personal",
-                "guide-flip",
-                "guide",
-                "Flip",
-                "# Flip",
-                "md-hash",
-                None,
-                true,
+                "document",
+                ChangeOp::Upsert,
                 "d-flip",
-                Some(true),
-                Some(true),
+                flagged,
             )
-            .unwrap()
-        else {
-            panic!("expected a write");
-        };
+            .unwrap();
+        let md = store.doc_get("personal", "guide-flip").unwrap().unwrap();
         let page = || {
             vec![HtmlFile {
                 path: "guide-flip.html".into(),
@@ -2865,7 +2016,6 @@ mod tests {
             }]
         };
         let stale = store.write_html_document_change(
-            &[],
             "node-a",
             "personal",
             "guide-flip",
@@ -2882,7 +2032,6 @@ mod tests {
         );
         let (html, _) = store
             .write_html_document_change(
-                &[],
                 "node-a",
                 "personal",
                 "guide-flip",
@@ -2899,148 +2048,6 @@ mod tests {
         assert_eq!(html.format, "html");
         assert_eq!((html.archived, html.pinned), (1, 1));
         assert_eq!(html.created_ms, md.created_ms);
-    }
-
-    #[test]
-    fn a_delete_with_a_stale_hash_conflicts_and_leaves_the_bundle() {
-        let store = Store::open_in_memory().unwrap();
-        let html = two_file_html(&store, "ref-keep");
-        let refused = store
-            .delete_document_change("node-a", "personal", "ref-keep", Some("stale"))
-            .unwrap();
-        assert!(matches!(refused, DocumentDelete::Conflict { ref hash, .. } if *hash == html.hash));
-        assert!(store.doc_get("personal", "ref-keep").unwrap().is_some());
-        assert!(live_generation_rows(&store, &html.hash) > 0);
-        assert!(matches!(
-            store
-                .delete_document_change("node-a", "personal", "ref-keep", Some(&html.hash))
-                .unwrap(),
-            DocumentDelete::Deleted(_)
-        ));
-        assert_eq!(live_generation_rows(&store, &html.hash), 0);
-        assert!(matches!(
-            store
-                .delete_document_change("node-a", "personal", "ref-keep", None)
-                .unwrap(),
-            DocumentDelete::Missing
-        ));
-    }
-
-    #[test]
-    fn pinned_is_preserved_across_edits_and_html_reimports() {
-        let store = Store::open_in_memory().unwrap();
-        let DocumentWrite::Written { row, .. } = store
-            .write_document_change(
-                "node-a",
-                "personal",
-                "guide-pinned",
-                "guide",
-                "Pinned",
-                "# Pinned\n\noriginal",
-                "h1",
-                None,
-                true,
-                "d1",
-                None,
-                Some(true),
-            )
-            .unwrap()
-        else {
-            panic!("expected a write");
-        };
-        assert_eq!(row.pinned, 1);
-
-        // An edit that says nothing about it keeps it pinned.
-        let DocumentWrite::Written { row, .. } = store
-            .write_document_change(
-                "node-a",
-                "personal",
-                "guide-pinned",
-                "guide",
-                "Pinned",
-                "# Pinned\n\nedited",
-                "h2",
-                Some(&row.hash),
-                false,
-                "d1",
-                None,
-                None,
-            )
-            .unwrap()
-        else {
-            panic!("expected a write");
-        };
-        assert_eq!(row.pinned, 1);
-
-        // Saying so unpins it.
-        let DocumentWrite::Written { row, .. } = store
-            .write_document_change(
-                "node-a",
-                "personal",
-                "guide-pinned",
-                "guide",
-                "Pinned",
-                "# Pinned\n\nedited again",
-                "h3",
-                Some(&row.hash),
-                false,
-                "d1",
-                None,
-                Some(false),
-            )
-            .unwrap()
-        else {
-            panic!("expected a write");
-        };
-        assert_eq!(row.pinned, 0);
-
-        // An HTML bundle re-import preserves pinned across generations, the
-        // same way it already preserves archived.
-        let (created, _) = store
-            .write_html_document_change(
-                &[],
-                "node-a",
-                "personal",
-                "ref-html-pinned",
-                "demo",
-                "index.html",
-                vec![HtmlFile {
-                    path: "index.html".into(),
-                    bytes: b"<title>First</title>".to_vec(),
-                }],
-                None,
-                true,
-                None,
-                None,
-            )
-            .unwrap();
-        assert_eq!(created.pinned, 0);
-        let set = store
-            .set_document_pinned_change("node-a", "personal", "ref-html-pinned", true, None)
-            .unwrap();
-        let DocumentWrite::Written { row: set, .. } = set else {
-            panic!("expected a write");
-        };
-        assert_eq!(set.pinned, 1);
-        let (reimported, _) = store
-            .write_html_document_change(
-                &[],
-                "node-a",
-                "personal",
-                "ref-html-pinned",
-                "demo",
-                "index.html",
-                vec![HtmlFile {
-                    path: "index.html".into(),
-                    bytes: b"<title>Second</title>".to_vec(),
-                }],
-                Some(&set.hash),
-                false,
-                None,
-                None,
-            )
-            .unwrap();
-        assert_eq!(reimported.pinned, 1);
     }
 
     #[test]

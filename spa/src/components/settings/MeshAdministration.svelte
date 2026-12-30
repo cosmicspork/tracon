@@ -213,7 +213,7 @@
                 <span class="chip" class:off={!member.reachable}>{member.reachable ? 'reachable' : 'not currently reachable'}</span>
                 <span>holds {member.channels.filter((channel) => channel !== '@mesh').join(', ') || 'none reported'}</span>
                 {#if member.shows?.length}
-                  <span title="Shows these channels' cards, reviews and session records, but holds none of their credentials, repositories, documents or workspaces, and runs none of their sessions">only shows {member.shows.join(', ')}</span>
+                  <span title="Shows these channels' cards, reviews and session records, but holds none of their credentials, repositories or workspaces, and runs none of their sessions">only shows {member.shows.join(', ')}</span>
                 {/if}
               </div>
               <dl class="kv two">

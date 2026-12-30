@@ -961,7 +961,6 @@ impl Registry {
                                 resource: None,
                                 command: None,
                                 arguments: None,
-                                doc_kinds: None,
                                 server_read_hint,
                             });
                             decide(&entry, &tool.remote, policy, policy_decision)
@@ -1553,7 +1552,7 @@ mod tests {
         assert_eq!(rest, "create_issue");
         assert!(server_of(&servers, "other__create_issue").is_none());
         assert!(server_of(&servers, "linear__").is_none());
-        assert!(server_of(&servers, "doc_read").is_none());
+        assert!(server_of(&servers, "work_show").is_none());
     }
 
     #[test]

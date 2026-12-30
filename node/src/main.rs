@@ -82,7 +82,8 @@ enum Command {
     /// The credential store: what the node brokers, sealed under its identity.
     #[command(subcommand)]
     Credential(CredentialCommand),
-    /// Documents on the running node's corpus (talks to `tracon serve`).
+    /// The documents a node still stores, written out as files (talks to
+    /// `tracon serve`).
     #[command(subcommand)]
     Doc(DocCommand),
     /// Skills in a channel's launch manifest (talks to `tracon serve`).
@@ -433,66 +434,16 @@ enum SkillCommand {
 
 #[derive(Subcommand)]
 enum DocCommand {
-    /// Import Markdown from a docs directory: flat `<kind>-<slug>.md` files,
-    /// and those under `archive/` as archived.
-    Import {
-        dir: std::path::PathBuf,
-        #[arg(long, default_value = "personal")]
-        channel: String,
-    },
-    /// List documents, optionally on one channel.
-    Ls {
-        #[arg(long)]
-        channel: Option<String>,
-    },
-    /// Print a document's body.
-    Get {
-        slug: String,
-        #[arg(long, default_value = "personal")]
-        channel: String,
-    },
-    /// Create or replace a document from a file (or stdin with `-`). Writing
-    /// the other format converts it in place; `html` is one self-contained
-    /// page, stored as a single-file bundle.
-    Put {
-        slug: String,
-        file: std::path::PathBuf,
-        #[arg(long, default_value = "personal")]
-        channel: String,
-        #[arg(long, value_parser = ["markdown", "html"], default_value = "markdown")]
-        format: String,
-    },
-    /// Delete a document.
-    Rm {
-        slug: String,
-        #[arg(long, default_value = "personal")]
-        channel: String,
-    },
-    /// Archive a document: kept, and read by slug, but out of the list,
-    /// search and the pinned orientation. Its body and hash are unchanged.
-    Archive {
-        slug: String,
-        #[arg(long, default_value = "personal")]
-        channel: String,
-    },
-    /// Restore an archived document.
-    Unarchive {
-        slug: String,
-        #[arg(long, default_value = "personal")]
-        channel: String,
-    },
-    /// Mirror every Markdown document on a channel into `<slug>.md`, with
-    /// archived ones under `archive/`. HTML documents are reported and skipped.
-    /// A removed document's old file is removed; unrelated files remain.
+    /// Mirror every stored document on a channel into `<slug>.md`, or
+    /// `<slug>.html` for an HTML one's page, with archived ones under
+    /// `archive/`. Another file of an HTML document's bundle is named and not
+    /// written, and shown work is left out. A removed document's old Markdown
+    /// file is removed; unrelated files remain.
     Export {
         dir: std::path::PathBuf,
         #[arg(long, default_value = "personal")]
         channel: String,
     },
-    /// Throw this node's vector index away and build it again from the corpus.
-    /// Vectors are derived data: never backed up, never replicated, and always
-    /// reconstructible from the documents and memories this node holds.
-    Reindex,
 }
 
 #[derive(Subcommand)]
@@ -915,6 +866,10 @@ enum MemoryCommand {
         #[arg(long)]
         now: bool,
     },
+    /// Throw this node's vector index away and build it again. Vectors are
+    /// derived data: never backed up, never replicated, and always
+    /// reconstructible from the memories this node holds.
+    Reindex,
 }
 
 #[derive(Subcommand)]
@@ -4970,203 +4925,47 @@ async fn skill_command(cmd: SkillCommand) -> Result<()> {
     }
 }
 
-/// The node's configured document kinds, as `GET /api/docs/kinds` lists
-/// them: the reserved ones and `other` are the node's own and left out.
-async fn node_doc_kinds() -> Result<Vec<tracon::config::DocKind>> {
-    let v = node_call(reqwest::Method::GET, "/api/docs/kinds", None, None).await?;
-    Ok(v["kinds"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|k| k["reserved"] != true)
-        .filter_map(|k| {
-            Some(tracon::config::DocKind {
-                prefix: k["kind"].as_str()?.to_string(),
-                label: k["label"].as_str().unwrap_or_default().to_string(),
-                description: k["description"].as_str().unwrap_or_default().to_string(),
-                working_note: k["working_note"] == true,
-            })
-        })
-        .collect())
-}
-
-/// Archive or restore a document by its flag alone, as `doc_archive` does:
-/// `PUT /api/docs/{channel}/{slug}` with `archived` and no body.
-async fn doc_set_archived(channel: &str, slug: &str, archived: bool) -> Result<()> {
-    node_call(
-        reqwest::Method::PUT,
-        &format!("/api/docs/{channel}/{slug}"),
-        Some(serde_json::json!({ "archived": archived })),
+async fn doc_command(cmd: DocCommand) -> Result<()> {
+    use reqwest::Method;
+    use tracon::corpus::export;
+    let DocCommand::Export { dir, channel } = cmd;
+    let v = node_call(
+        Method::GET,
+        &format!("/api/docs?channel={channel}&archived=true"),
+        None,
         None,
     )
     .await?;
-    println!("{} {slug}", if archived { "archived" } else { "restored" });
-    Ok(())
-}
-
-async fn doc_command(cmd: DocCommand) -> Result<()> {
-    use reqwest::Method;
-    match cmd {
-        DocCommand::Import { dir, channel } => {
-            let kinds = node_doc_kinds().await?;
-            let (docs, skipped) = tracon::corpus::import::read_dir(&dir, &kinds)?;
-            for s in &skipped {
-                eprintln!("skipped {s}");
-            }
-            let mut n = 0;
-            for d in docs {
-                node_call(
-                    Method::PUT,
-                    &format!("/api/docs/{channel}/{}", d.slug),
-                    Some(serde_json::json!({ "body": d.body, "archived": d.archived })),
-                    None,
-                )
-                .await?;
-                println!(
-                    "{:<14} {}{}",
-                    d.kind,
-                    d.slug,
-                    if d.archived { " (archived)" } else { "" }
-                );
-                n += 1;
-            }
-            println!(
-                "{n} document{} imported into {channel}",
-                if n == 1 { "" } else { "s" }
-            );
-            Ok(())
+    let mut docs = Vec::new();
+    for listed in v["docs"].as_array().into_iter().flatten() {
+        let slug = listed["slug"].as_str().unwrap_or("");
+        if !export::exported(slug) {
+            continue;
         }
-        DocCommand::Ls { channel } => {
-            let q = channel.map(|c| format!("?channel={c}")).unwrap_or_default();
-            let v = node_call(Method::GET, &format!("/api/docs{q}"), None, None).await?;
-            for d in v["docs"].as_array().cloned().unwrap_or_default() {
-                println!(
-                    "{:<10} {:<14} {:<36} {}",
-                    d["channel"].as_str().unwrap_or(""),
-                    d["kind"].as_str().unwrap_or(""),
-                    d["slug"].as_str().unwrap_or(""),
-                    d["title"].as_str().unwrap_or("")
-                );
-            }
-            Ok(())
+        let whole = node_call(
+            Method::GET,
+            &format!("/api/docs/{channel}/{slug}"),
+            None,
+            None,
+        )
+        .await?;
+        let (doc, left) = export::from_api(&whole);
+        if let Some(left) = left {
+            println!("{left}");
         }
-        DocCommand::Get { slug, channel } => {
-            let v = node_call(
-                Method::GET,
-                &format!("/api/docs/{channel}/{slug}"),
-                None,
-                None,
-            )
-            .await?;
-            print!("{}", v["body"].as_str().unwrap_or(""));
-            Ok(())
-        }
-        DocCommand::Put {
-            slug,
-            file,
-            channel,
-            format,
-        } => {
-            let body = if file.as_os_str() == "-" {
-                let mut s = String::new();
-                std::io::Read::read_to_string(&mut std::io::stdin(), &mut s)?;
-                s
-            } else {
-                std::fs::read_to_string(&file)?
-            };
-            let v = node_call(
-                Method::PUT,
-                &format!("/api/docs/{channel}/{slug}"),
-                Some(serde_json::json!({ "body": body, "format": format })),
-                None,
-            )
-            .await?;
-            println!("{slug} {}", v["hash"].as_str().unwrap_or(""));
-            Ok(())
-        }
-        DocCommand::Rm { slug, channel } => {
-            node_call(
-                Method::DELETE,
-                &format!("/api/docs/{channel}/{slug}"),
-                None,
-                None,
-            )
-            .await?;
-            println!("removed {slug}");
-            Ok(())
-        }
-        DocCommand::Archive { slug, channel } => doc_set_archived(&channel, &slug, true).await,
-        DocCommand::Unarchive { slug, channel } => doc_set_archived(&channel, &slug, false).await,
-        DocCommand::Export { dir, channel } => {
-            let v = node_call(
-                Method::GET,
-                &format!("/api/docs?channel={channel}&archived=true"),
-                None,
-                None,
-            )
-            .await?;
-            let mut docs = Vec::new();
-            let mut skipped_html = 0;
-            for d in v["docs"].as_array().cloned().unwrap_or_default() {
-                if d["format"].as_str() == Some("html") {
-                    skipped_html += 1;
-                    continue;
-                }
-                let slug = d["slug"].as_str().unwrap_or("").to_string();
-                let full = node_call(
-                    Method::GET,
-                    &format!("/api/docs/{channel}/{slug}"),
-                    None,
-                    None,
-                )
-                .await?;
-                docs.push(tracon::corpus::export::ExportDoc {
-                    slug,
-                    body: full["body"].as_str().unwrap_or("").to_string(),
-                    archived: d["archived"].as_i64() == Some(1),
-                });
-            }
-            // Pruned by the node's kinds, which decide what the export
-            // manages, not by this binary's defaults.
-            let kinds = node_doc_kinds().await?;
-            let r = tracon::corpus::export::sync_dir(&dir, &docs, &kinds)?;
-            println!(
-                "{} Markdown documents in {}: {} written, {} unchanged, {} removed, {} HTML skipped",
-                docs.len(),
-                dir.display(),
-                r.written,
-                r.unchanged,
-                r.removed,
-                skipped_html,
-            );
-            Ok(())
-        }
-        DocCommand::Reindex => {
-            let v = node_call(Method::POST, "/api/docs/reindex", None, None).await?;
-            let models: Vec<String> = v["models"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|m| {
-                    format!(
-                        "{} at dim {}",
-                        m["model"].as_str().unwrap_or(""),
-                        m["dim"].as_i64().unwrap_or_default()
-                    )
-                })
-                .collect();
-            println!(
-                "rebuilt {} chunks from {} records with {}",
-                v["chunks"].as_i64().unwrap_or_default(),
-                v["records"].as_i64().unwrap_or_default(),
-                match models.is_empty() {
-                    true => "no text to embed".to_string(),
-                    false => models.join(", "),
-                },
-            );
-            Ok(())
-        }
+        docs.push(doc);
     }
+    let r = export::sync_dir(&dir, &docs, tracon::mcp::docs::KINDS)?;
+    println!(
+        "{} documents ({} HTML) in {}: {} written, {} unchanged, {} removed",
+        docs.len(),
+        docs.iter().filter(|doc| doc.html).count(),
+        dir.display(),
+        r.written,
+        r.unchanged,
+        r.removed,
+    );
+    Ok(())
 }
 
 /// Resolve an id prefix, or a task's generated name as listings print it,
@@ -6300,6 +6099,31 @@ async fn memory_command(cmd: MemoryCommand) -> Result<()> {
             let v = node_call(Method::POST, "/api/promotions/batch", None, None).await?;
             let n = v["created"].as_array().map(|a| a.len()).unwrap_or(0);
             println!("{n} batch{} created", if n == 1 { "" } else { "es" });
+            Ok(())
+        }
+        MemoryCommand::Reindex => {
+            let v = node_call(Method::POST, "/api/embed/reindex", None, None).await?;
+            let models: Vec<String> = v["models"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|m| {
+                    format!(
+                        "{} at dim {}",
+                        m["model"].as_str().unwrap_or(""),
+                        m["dim"].as_i64().unwrap_or_default()
+                    )
+                })
+                .collect();
+            println!(
+                "rebuilt {} chunks from {} memories with {}",
+                v["chunks"].as_i64().unwrap_or_default(),
+                v["records"].as_i64().unwrap_or_default(),
+                match models.is_empty() {
+                    true => "no text to embed".to_string(),
+                    false => models.join(", "),
+                },
+            );
             Ok(())
         }
         MemoryCommand::Recall { query, channel } => {

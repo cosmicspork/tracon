@@ -2,7 +2,7 @@
 //!
 //! FTS is the floor: the highest-value lookups in this corpus are exact ("what
 //! is the test command"), and pure vector search is bad at exactly those. What
-//! vectors add is the query whose words are not the document's words. So both
+//! vectors add is the query whose words are not the memory's words. So both
 //! run, and `corpus::recall` fuses them.
 //!
 //! Everything here is node-local. A vector is not a safe form of encrypted
@@ -24,7 +24,7 @@ pub struct Vector {
     pub model: String,
     pub text_hash: String,
     /// Where this chunk sits in the source body, so a hit can render the text
-    /// it actually matched rather than the whole document.
+    /// it actually matched rather than the whole body.
     pub offset: i64,
     pub len: i64,
 }
@@ -194,19 +194,12 @@ impl Store {
         Ok(gone)
     }
 
-    /// Forget every document vector whose source is no longer a live Markdown
-    /// document: deleted, or now HTML, which is never embedded. The sweep
-    /// visits only what it embeds, so without this a document that stopped
-    /// being Markdown would keep answering searches with its old text.
-    pub fn vec_forget_unembedded_documents(&self) -> Result<usize> {
+    /// Forget every document vector: documents are no longer embedded, and a
+    /// node that embedded them would otherwise keep their chunks for good.
+    pub fn vec_forget_documents(&self) -> Result<usize> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
-        let gone = forget(
-            &tx,
-            "source_table = 'document' AND source_id NOT IN
-                (SELECT id FROM document WHERE deleted = 0 AND format = 'markdown')",
-            [],
-        )?;
+        let gone = forget(&tx, "source_table = 'document'", [])?;
         tx.commit()?;
         Ok(gone)
     }
@@ -322,7 +315,7 @@ mod tests {
 
     fn vector(id: &str, channel: &str, hash: &str) -> Vector {
         Vector {
-            source_table: "document".into(),
+            source_table: "memory".into(),
             source_id: id.into(),
             chunk_ix: 0,
             channel: channel.into(),
@@ -351,13 +344,7 @@ mod tests {
         s.vec_put(&vector("b", "personal", "h2"), &[0.0, 1.0, 0.0, 0.0])
             .unwrap();
         let hits = s
-            .vec_search(
-                "personal",
-                "document",
-                "test-embed",
-                &[0.9, 0.1, 0.0, 0.0],
-                2,
-            )
+            .vec_search("personal", "memory", "test-embed", &[0.9, 0.1, 0.0, 0.0], 2)
             .unwrap();
         assert_eq!(hits[0].source_id, "a");
         assert!(hits[0].distance < hits[1].distance);
@@ -373,13 +360,7 @@ mod tests {
         s.vec_put(&vector("big", "personal", "h"), &[0.0, 9.0, 0.0, 0.0])
             .unwrap();
         let hits = s
-            .vec_search(
-                "personal",
-                "document",
-                "test-embed",
-                &[5.0, 0.0, 0.0, 0.0],
-                2,
-            )
+            .vec_search("personal", "memory", "test-embed", &[5.0, 0.0, 0.0, 0.0], 2)
             .unwrap();
         assert_eq!(hits[0].source_id, "small");
     }
@@ -390,17 +371,11 @@ mod tests {
         s.vec_put(&vector("work-doc", "work", "h"), &[1.0, 0.0, 0.0, 0.0])
             .unwrap();
         let hits = s
-            .vec_search(
-                "personal",
-                "document",
-                "test-embed",
-                &[1.0, 0.0, 0.0, 0.0],
-                5,
-            )
+            .vec_search("personal", "memory", "test-embed", &[1.0, 0.0, 0.0, 0.0], 5)
             .unwrap();
         assert!(hits.is_empty());
         let hits = s
-            .vec_search("work", "document", "test-embed", &[1.0, 0.0, 0.0, 0.0], 5)
+            .vec_search("work", "memory", "test-embed", &[1.0, 0.0, 0.0, 0.0], 5)
             .unwrap();
         assert_eq!(hits.len(), 1);
     }
@@ -414,7 +389,7 @@ mod tests {
             .unwrap();
         assert_eq!(s.vec_count().unwrap(), 1);
         assert_eq!(
-            s.vec_indexed("document", "a").unwrap(),
+            s.vec_indexed("memory", "a").unwrap(),
             [Indexed {
                 text_hash: "new".into(),
                 model: "test-embed".into(),
@@ -424,13 +399,7 @@ mod tests {
         // And the vector moved with the metadata, rather than the index still
         // answering with the old direction.
         let hits = s
-            .vec_search(
-                "personal",
-                "document",
-                "test-embed",
-                &[0.0, 1.0, 0.0, 0.0],
-                1,
-            )
+            .vec_search("personal", "memory", "test-embed", &[0.0, 1.0, 0.0, 0.0], 1)
             .unwrap();
         assert!(hits[0].distance < 0.01, "{:?}", hits[0]);
     }
@@ -440,16 +409,10 @@ mod tests {
         let s = Store::open_in_memory().unwrap();
         s.vec_put(&vector("a", "personal", "h"), &[1.0, 0.0, 0.0, 0.0])
             .unwrap();
-        assert_eq!(s.vec_forget("document", "a").unwrap(), 1);
+        assert_eq!(s.vec_forget("memory", "a").unwrap(), 1);
         assert_eq!(s.vec_count().unwrap(), 0);
         assert!(s
-            .vec_search(
-                "personal",
-                "document",
-                "test-embed",
-                &[1.0, 0.0, 0.0, 0.0],
-                5
-            )
+            .vec_search("personal", "memory", "test-embed", &[1.0, 0.0, 0.0, 0.0], 5)
             .unwrap()
             .is_empty());
     }
@@ -464,7 +427,7 @@ mod tests {
             .unwrap();
         s.vec_put(&vector("b", "work", "h"), &long).unwrap();
         let found = |channel: &str, query: &[f32]| -> Vec<String> {
-            s.vec_search(channel, "document", "test-embed", query, 5)
+            s.vec_search(channel, "memory", "test-embed", query, 5)
                 .unwrap()
                 .into_iter()
                 .map(|n| n.source_id)
@@ -490,7 +453,7 @@ mod tests {
         s.vec_put(&vector("a", "personal", "h"), &[1.0, 0.0, 0.0, 0.0])
             .unwrap();
         assert!(s
-            .vec_search("personal", "document", "other", &[1.0, 0.0, 0.0, 0.0], 5)
+            .vec_search("personal", "memory", "other", &[1.0, 0.0, 0.0, 0.0], 5)
             .unwrap()
             .is_empty());
     }
@@ -501,7 +464,7 @@ mod tests {
     fn searching_an_index_that_does_not_exist_yet_is_empty_not_an_error() {
         let s = Store::open_in_memory().unwrap();
         assert!(s
-            .vec_search("personal", "document", "test-embed", &[1.0, 0.0], 5)
+            .vec_search("personal", "memory", "test-embed", &[1.0, 0.0], 5)
             .unwrap()
             .is_empty());
     }

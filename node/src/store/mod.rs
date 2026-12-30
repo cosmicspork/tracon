@@ -39,6 +39,7 @@ pub mod names;
 pub mod operator;
 pub mod outcome;
 pub mod passkeys;
+mod pinned_notes;
 pub mod pipeline_follow;
 pub mod plugin_events;
 pub mod plugins;

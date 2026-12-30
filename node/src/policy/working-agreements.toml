@@ -22,7 +22,7 @@
 # refuses a different bundle under the version it already runs, and offers
 # the shipped one only when its version is higher.
 
-version = 37
+version = 38
 
 # --- 1. The harness and Git's internals stay the node's ---------------------
 # The harness's own configuration is the node's to write, not the session's.
@@ -195,20 +195,18 @@ matches = ["plugin_write_status"]
 # operator's name where colleagues will read it, and one look before it lands
 # costs less than the retraction.
 
-# Memory and documents are the node's own corpus. Reading it is free; what
-# the agent retains is bounded by kind (a lesson waits for the nightly batch)
-# rather than by asking every time. Writing a document is asked — a document
-# is the operator's artifact — except the working notes below.
+# Memory and the ledger are the node's own. Reading them is free; what the
+# agent retains is bounded by kind (a lesson waits for the nightly batch)
+# rather than by asking every time. Documents are kept by an MCP server the
+# operator configures, and its tools are decided below as any server's are.
 [[rule]]
 id = "corpus-and-ledger"
 verdict = "allow"
-reason = "Recalling what is known, reading a document or the ledger, retaining a fact, or recording and closing work changes nothing the operator has not agreed to."
+reason = "Recalling what is known, reading the ledger, retaining a fact, or recording and closing work changes nothing the operator has not agreed to."
 kinds = ["tool"]
 matches = [
     "recall",
     "retain",
-    "doc_read",
-    "doc_search",
     "work_ready",
     "work_list",
     "work_show",
@@ -234,20 +232,6 @@ matches = ["work_create", "work_show", "work_list", "events_subscribe"]
 # Rewriting or deleting an item is not named above: `work_update` and
 # `work_delete` change what the operator wrote down or agreed to, so each one
 # is put to the operator first.
-
-# Working notes are the agent's to keep current. A plan, a guide, a proposal or
-# a reference is not, and stays asked. A document's kind is its slug's prefix,
-# and which kinds are working notes is the node's `[[docs.kind]]` list
-# (`working_note = true`; by default note, repo, meeting and inbox), so the
-# allow is scoped by that rather than by a second list of slugs here. A reserved
-# kind (shown, plan) is never a working note.
-[[rule]]
-id = "unattended-notes"
-verdict = "allow"
-reason = "Keeping working notes current changes nothing the operator has not agreed to; plans, guides and references are asked."
-kinds = ["tool"]
-matches = ["doc_write", "doc_edit"]
-args = { slug_working_note = true }
 
 # A tool of an MCP server the operator configured (`[[mcp_server]]`) is asked,
 # since only its name is known here. Where the operator chose to trust what a

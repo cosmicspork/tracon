@@ -3448,29 +3448,28 @@ async fn orientation(tag: &str) -> Orientation {
 
 /// Same, but with the adapter the session is started against — for the cases
 /// where what is under test is a launch that must not succeed — and with
-/// `pinned_docs` oversized pinned documents on the channel, for the cases
-/// where what is under test is that pinned content reaches the session in
-/// full, uncapped.
+/// `long_notes` oversized operator notes on the channel, for the case where
+/// what is under test is that they cost the session nothing else.
 async fn orientation_with(
     tag: &str,
     launch_with: Option<Arc<dyn HarnessAdapter>>,
-    pinned_docs: usize,
+    long_notes: usize,
 ) -> Orientation {
-    orientation_setup(tag, launch_with, pinned_docs, &[], Phase::Plan).await
+    orientation_setup(tag, launch_with, long_notes, &[], Phase::Plan).await
 }
 
 /// The whole setup. The session runs in `phase`.
 async fn orientation_setup(
     tag: &str,
     launch_with: Option<Arc<dyn HarnessAdapter>>,
-    pinned_docs: usize,
+    long_notes: usize,
     prepare: &[&str],
     phase: Phase,
 ) -> Orientation {
     orientation_on(
         tag,
         launch_with,
-        pinned_docs,
+        long_notes,
         prepare,
         phase,
         Arc::new(tracon::runner::local::LocalBackend),
@@ -3482,7 +3481,7 @@ async fn orientation_setup(
 async fn orientation_on(
     tag: &str,
     launch_with: Option<Arc<dyn HarnessAdapter>>,
-    pinned_docs: usize,
+    long_notes: usize,
     prepare: &[&str],
     phase: Phase,
     backend: Arc<dyn tracon::boundary::Backend>,
@@ -3538,21 +3537,16 @@ async fn orientation_on(
                "confidence": 1.0, "state": "active", "created_ms": now_ms(), "updated_ms": now_ms()}),
     )
     .unwrap();
-    // Pinned documents that alone are several times the whole orientation cap.
-    for i in 0..pinned_docs {
-        tracon::corpus::write(
-            &store,
-            &Bus::new(),
-            "n1",
-            "personal",
-            "document",
-            tracon_sync::ChangeOp::Upsert,
-            &format!("guide{i}"),
-            json!({"channel": "personal", "slug": format!("guide-{i}"), "kind": "guide",
-                   "title": format!("Guide {i}"), "body": "y".repeat(16_000), "pinned": true,
-                   "hash": format!("h{i}"), "created_ms": now_ms(), "updated_ms": now_ms()}),
-        )
-        .unwrap();
+    // Operator notes that alone are several times the whole orientation cap.
+    for i in 0..long_notes {
+        store
+            .manifest_put_text(
+                "personal",
+                "instruction",
+                &format!("guide-{i}"),
+                &"y".repeat(16_000),
+            )
+            .unwrap();
     }
     let adapter = Arc::new(FakeAdapter {
         tx: Arc::new(Mutex::new(None)),
@@ -3967,13 +3961,11 @@ async fn a_session_starts_with_its_orientation_recorded() {
     tracon::session::materialize::remove(&row.id);
 }
 
-/// A pinned document is reserved and uncapped: the operator's own curation
-/// is the limit, not a byte cap. A channel whose pinned documents are
-/// several times the whole orientation cap does not cost a session its
-/// task, its phase, its working agreements, or its operator directive — and
-/// none of the pinned content itself is trimmed or left out either.
+/// Operator notes several times the whole orientation cap do not cost a
+/// session its task, its phase, its working agreements, or its operator
+/// directive: the notes are what is cut, and the session is told so.
 #[tokio::test]
-async fn pinned_documents_do_not_cost_a_session_its_task_or_its_directives() {
+async fn long_operator_notes_do_not_cost_a_session_its_task_or_its_directives() {
     state::isolate();
     let Orientation { store, row, .. } = orientation_with("crowded", None, 4).await;
 
@@ -3993,7 +3985,7 @@ async fn pinned_documents_do_not_cost_a_session_its_task_or_its_directives() {
     let e = found.expect("no orientation event");
     let text = e.payload["text"].as_str().unwrap();
 
-    // Sixty-four thousand characters of pinned document, and the session
+    // Sixty-four thousand characters of operator notes, and the session
     // still knows what it is doing, under whose rules, and what the
     // operator told it.
     assert!(text.contains("## Work\n"), "{text}");
@@ -4007,25 +3999,14 @@ async fn pinned_documents_do_not_cost_a_session_its_task_or_its_directives() {
     );
     assert!(text.contains("Your worktree is"), "{text}");
 
-    // None of the pinned documents were trimmed or left out: the operator's
-    // own curation is the limit, not a byte cap, so nothing here is named
-    // as missing.
-    assert!(text.contains("## Pinned documents"), "{text}");
-    for i in 0..4 {
-        assert!(text.contains(&format!("Guide {i}")), "{text}");
-    }
-    assert!(
-        text.contains(&"y".repeat(16_000)),
-        "a pinned document was cut short"
-    );
-    assert!(!text.contains("[cut here"), "{text}");
+    assert!(text.contains("## Operator notes"), "{text}");
+    assert!(text.contains("### guide-0"), "{text}");
     let missing = e.payload["missing"].as_array().cloned().unwrap_or_default();
-    assert!(
-        missing
-            .iter()
-            .all(|m| !m["what"].as_str().unwrap_or("").contains("guide-")),
-        "{missing:#?}"
-    );
+    let notes = missing
+        .iter()
+        .find(|m| m["what"] == "the operator's notes")
+        .unwrap_or_else(|| panic!("{missing:#?}"));
+    assert_eq!(notes["partial"], true);
 
     tracon::session::materialize::remove(&row.id);
 }
@@ -4041,23 +4022,6 @@ async fn writing_the_plan_ends_the_plan_phase() {
     assert!(store.doc_get("personal", &slug).unwrap().is_none());
     let latest = store.item_plan(&item.id).unwrap().unwrap();
     assert_eq!(latest.session_id, session);
-}
-
-/// An agent that still writes the plan as the item's document, as an older
-/// release told it to, has written its plan too.
-#[tokio::test]
-async fn writing_the_plan_as_the_items_document_still_ends_the_plan_phase() {
-    let (store, item, _) = plan_written_with("plan-document", |item| {
-        let slug = tracon::corpus::work::plan_slug(item);
-        ("doc_write", json!({"slug": slug, "body": PLAN}))
-    })
-    .await;
-    assert_eq!(item.phase_plan_slug, None);
-    let slug = tracon::corpus::work::plan_slug(&item.id);
-    assert_eq!(
-        store.doc_get("personal", &slug).unwrap().unwrap().body,
-        PLAN
-    );
 }
 
 const PLAN: &str = "# Plan\n\n1. Do it.";

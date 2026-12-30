@@ -37,7 +37,7 @@ const EGRESS_OPTIONS = [
 ]
 const IDENTIFYING = ['key', 'project', 'repo', 'number', 'iid']
 
-// Tool input schemas as node/src/mcp/{github,egress,setup,docs}.rs define them, and
+// Tool input schemas as node/src/mcp/{github,egress,setup}.rs define them, and
 // as the jira-review plugin lists its tools (the node adds a consequential tool's operation_id).
 const repo = { type: 'string', description: 'owner/name' }
 const SCHEMAS = {

@@ -105,8 +105,8 @@ test("a review's row on its task's page", () => {
   expect(reviewTone('revising')).toBe('run')
 })
 
-test('the plan links to the session that wrote it, or to the document an older release wrote', () => {
-  const of = (plan: WorkLinks['plan']) => workLinks(links({ plan }), { sessionId: 'bbbbbbbb-2' }).flatMap((g) => g.links).find((l) => l.text === 'Plan')?.href
-  expect(of({ session: 'aaaaaaaa-1', hash: 'h' })).toBe('/sessions/aaaaaaaa-1')
-  expect(of({ session: null, slug: 'plan-tttttttt', hash: 'h' })).toBe(`/docs/${links().channel}/plan-tttttttt`)
+test('the plan links to the session that wrote it, and one an older release wrote as a document is its slug', () => {
+  const of = (plan: WorkLinks['plan']) => workLinks(links({ plan }), { sessionId: 'bbbbbbbb-2' }).flatMap((g) => g.links)
+  expect(of({ session: 'aaaaaaaa-1', hash: 'h' }).find((l) => l.text === 'Plan')?.href).toBe('/sessions/aaaaaaaa-1')
+  expect(of({ session: null, slug: 'plan-tttttttt', hash: 'h' }).find((l) => l.text === 'plan-tttttttt')?.href).toBeNull()
 })

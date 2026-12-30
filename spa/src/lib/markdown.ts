@@ -1,4 +1,4 @@
-// Documents can arrive from agents and mesh peers. Keep Markdown's generated
+// Markdown can arrive from agents and mesh peers. Keep Markdown's generated
 // markup, but treat embedded HTML and URL attributes as untrusted input.
 import { Marked, marked, type Tokens } from 'marked'
 

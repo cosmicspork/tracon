@@ -1444,7 +1444,7 @@ export default [
     route: `/sessions/${S.done.id}`,
     title: 'Ended normally at item close, outcome populated',
     since: '#386',
-    note: 'Links row under the header: Task, Plan doc, Sessions, Review published, "PR #418 merged", Branch; no actions, its work is done. The first prompt folds as the node\'s prompt for the execute phase; the log ends "merged · PR #418".',
+    note: 'Links row under the header: Task, Plan, Sessions, Review published, "PR #418 merged", Branch; no actions, its work is done. The first prompt folds as the node\'s prompt for the execute phase; the log ends "merged · PR #418".',
     api: page(S.done, {
       events: [
         ...opening(S.done.id),

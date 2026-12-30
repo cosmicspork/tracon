@@ -65,8 +65,6 @@ const SIGNING_DOMAIN: &[u8] = b"tracon/candidate-transfer/v1\0";
 pub enum TransferError {
     #[error("candidate not found")]
     CandidateNotFound,
-    #[error("selected document {0} is not a live Markdown document on the candidate channel")]
-    DocumentNotFound(String),
     #[error("selected memory {0} is not live on the candidate channel")]
     MemoryNotFound(String),
     #[error("transfer exceeds its bounded portable size")]
@@ -110,8 +108,6 @@ pub enum TransferError {
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct ContextSelection {
     #[serde(default)]
-    pub documents: Vec<String>,
-    #[serde(default)]
     pub memories: Vec<String>,
     #[serde(default)]
     pub note: String,
@@ -128,6 +124,8 @@ pub struct TransferFile {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TransferContext {
+    /// Documents an older release's operator chose to send. None are added
+    /// now; an older package's are still read.
     pub documents: Vec<DocumentRow>,
     pub memories: Vec<MemoryRow>,
     pub note: String,
@@ -710,9 +708,7 @@ pub fn export_with(
     target_node: Option<String>,
     extras: Extras,
 ) -> Result<SignedTransfer, TransferError> {
-    if selection.documents.len() > MAX_CONTEXT_DOCUMENTS
-        || selection.memories.len() > MAX_CONTEXT_MEMORIES
-    {
+    if selection.memories.len() > MAX_CONTEXT_MEMORIES {
         return Err(TransferError::Invalid(
             "too many selected context records".into(),
         ));
@@ -803,31 +799,21 @@ pub fn export_with(
     Ok(transfer)
 }
 
-/// The selected documents and memories of `channel`, and the note, as a
-/// package or a fork on this node carries them: only Markdown documents that
-/// are not archived and memories that are not deleted, each named once.
+/// The selected memories of `channel`, and the note, as a package or a fork
+/// on this node carries them: only memories that are not deleted, each named
+/// once.
 pub fn select_context(
     store: &Store,
     channel: &str,
     selection: ContextSelection,
 ) -> Result<TransferContext, TransferError> {
-    if selection.documents.len() > MAX_CONTEXT_DOCUMENTS
-        || selection.memories.len() > MAX_CONTEXT_MEMORIES
-    {
+    if selection.memories.len() > MAX_CONTEXT_MEMORIES {
         return Err(TransferError::Invalid(
             "too many selected context records".into(),
         ));
     }
     if selection.note.len() > MAX_HANDOFF_NOTE_BYTES {
         return Err(TransferError::Invalid("the note is too long".into()));
-    }
-    let mut documents = Vec::with_capacity(selection.documents.len());
-    for slug in unique(selection.documents) {
-        let row = store
-            .doc_get(channel, &slug)?
-            .filter(|row| row.format == "markdown" && row.archived == 0)
-            .ok_or_else(|| TransferError::DocumentNotFound(slug.clone()))?;
-        documents.push(row);
     }
     let mut memories = Vec::with_capacity(selection.memories.len());
     for id in unique(selection.memories) {
@@ -838,7 +824,7 @@ pub fn select_context(
         memories.push(row);
     }
     Ok(TransferContext {
-        documents,
+        documents: Vec::new(),
         memories,
         note: selection.note,
     })
@@ -1941,6 +1927,27 @@ mod tests {
         (store, identity, candidate_id)
     }
 
+    /// `transfer` as a release that kept documents would have signed it, with
+    /// one its operator chose to send.
+    fn with_a_document(
+        mut transfer: SignedTransfer,
+        identity: &proto::keys::Identity,
+    ) -> SignedTransfer {
+        transfer.payload.context.documents = serde_json::from_value(json!([{
+            "id": "doc-1", "channel": "personal", "slug": "guide-a", "kind": "guide",
+            "title": "A", "body": "# A\n\nthe guide body", "hash": "hash", "site": "node",
+            "site_seq": 1, "hlc_ms": 1, "hlc_ctr": 0, "deleted": 0, "created_ms": 1,
+            "updated_ms": 1, "archived": 0, "format": "markdown", "pinned": 0,
+            "entry_path": null, "source_name": null,
+        }]))
+        .unwrap();
+        let digest: [u8; 32] = Sha256::digest(transfer.payload_bytes().unwrap()).into();
+        let message = [SIGNING_DOMAIN, &digest[..]].concat();
+        transfer.sha256 = hex::encode(digest);
+        transfer.signature = hex::encode(identity.sign(&message).to_bytes());
+        transfer
+    }
+
     #[test]
     fn export_then_verify_round_trips() {
         let (store, identity, candidate_id) = setup();
@@ -1962,25 +1969,6 @@ mod tests {
     #[test]
     fn a_package_reads_back_off_disk_without_a_node() {
         let (store, identity, candidate_id) = setup();
-        store
-            .write_change(
-                "node",
-                "personal",
-                "document",
-                tracon_sync::ChangeOp::Upsert,
-                "doc-1",
-                json!({
-                    "channel": "personal",
-                    "slug": "guide-a",
-                    "kind": "guide",
-                    "title": "A",
-                    "body": "# A\n\nthe guide body",
-                    "hash": "hash",
-                    "created_ms": 1,
-                    "updated_ms": 1,
-                }),
-            )
-            .unwrap();
         store
             .write_change(
                 "node",
@@ -2008,13 +1996,16 @@ mod tests {
             &identity,
             &candidate_id,
             ContextSelection {
-                documents: vec!["guide-a".into()],
                 memories: vec!["mem-1".into()],
                 note: "picked up after the node went down".into(),
             },
             None,
         )
         .unwrap();
+        assert!(transfer.payload.context.documents.is_empty());
+        let transfer = with_a_document(transfer, &identity);
+        transfer.verify().unwrap();
+        assert_eq!(transfer.as_row().unwrap().document_count, 1);
 
         let dir = std::env::temp_dir().join(format!("tracon-package-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -2366,19 +2357,6 @@ mod tests {
             .write_change(
                 "node",
                 "personal",
-                "document",
-                tracon_sync::ChangeOp::Upsert,
-                "doc-1",
-                json!({
-                    "channel": "personal", "slug": "guide-a", "kind": "guide", "title": "A",
-                    "body": "# A", "hash": "hash", "created_ms": 1, "updated_ms": 1,
-                }),
-            )
-            .unwrap();
-        store
-            .write_change(
-                "node",
-                "personal",
                 "memory",
                 tracon_sync::ChangeOp::Upsert,
                 "mem-1",
@@ -2395,7 +2373,6 @@ mod tests {
             &identity,
             &candidate_id,
             ContextSelection {
-                documents: vec!["guide-a".into()],
                 memories: vec!["mem-1".into()],
                 note: "picked up after the node went down".into(),
             },
@@ -2403,6 +2380,7 @@ mod tests {
             forked_extras(),
         )
         .unwrap();
+        let transfer = with_a_document(transfer, &identity);
         let type_of = |value: &Value| match value {
             Value::Null => "null",
             Value::Bool(_) => "boolean",

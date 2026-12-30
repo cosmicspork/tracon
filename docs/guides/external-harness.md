@@ -174,7 +174,7 @@ on your home; nothing has run. Allow it and the node runs the call itself;
 arguments before allowing: the edit is checked against the tool's input schema
 first, and one that does not fit, or that changes what the call acts on (`key`,
 `project`, `repo`, `number` and `iid` for every tool, plus the tool's own, such
-as `doc_write`'s `slug`, `if_hash` and `format` or `retain`'s `kind`), is refused field by
+as `retain`'s `kind`), is refused field by
 field while the card keeps waiting. Reject with a reason, or request changes with notes, and
 `approval_status` returns `rejected` with that reason or `changes_requested`
 with the notes. Neither runs anything; the agent revises and calls the tool

@@ -78,17 +78,6 @@ export interface ApprovalDetails {
   claimed_before_ms: number | null
   options: { option_id: string; name: string; kind: string }[]
   /**
-   * What the call would replace, as it stands now: the document a
-   * `doc_write` lands on, or null when the slug is new. Absent for a tool
-   * that replaces nothing.
-   */
-  document?: ReplacedDocument | null
-  /**
-   * The body a `doc_edit`'s edits make of the document as it stands, or
-   * null when they no longer apply to it. Absent for any other tool.
-   */
-  proposed_body?: string | null
-  /**
    * The issue an `issue_edit` lands on, as the forge has it now, or null
    * when it could not be read (`issue_error` says why). Absent for any
    * other tool.
@@ -339,41 +328,18 @@ export interface ReplacedIssue {
   hash: string
 }
 
-export interface ReplacedDocument {
-  body: string
-  hash: string
-  /** `markdown` or `html`. */
-  format: string
-  title: string
-  updated_ms: number
-}
-
 /** The argument whose text replaces the current value. */
 export const REPLACING_FIELD = 'body'
 
 export interface Replacement {
   key: string
   /** What the call replaces the text of, for the heading. */
-  subject: 'document' | 'memory' | 'issue'
-  /** How the heading names the change: new, or an edit of what. */
+  subject: 'memory' | 'issue'
+  /** How the heading names the change: an edit of what. */
   label: string
-  /** Nothing stands there yet, so the proposal is all added. */
-  created: boolean
-  title: string | null
-  format: string | null
   hunks: Hunk[]
   added: number
   removed: number
-}
-
-/**
- * The format worth naming: the document's, or the change between it and the
- * format the call writes (`markdown` when it names none).
- */
-function formatLabel(current: string | null, requested: unknown): string | null {
-  const to = typeof requested === 'string' && requested !== '' ? requested : 'markdown'
-  if (current === null) return to
-  return current === to ? current : `${current} → ${to}`
 }
 
 /**
@@ -382,18 +348,12 @@ function formatLabel(current: string | null, requested: unknown): string | null 
  * the diff follows their edit.
  */
 export function replacement(
-  details: Pick<ApprovalDetails, 'document' | 'memory' | 'proposed_body' | 'issue'>,
+  details: Pick<ApprovalDetails, 'memory' | 'issue'>,
   args: Record<string, unknown>,
 ): Replacement | null {
   const body = args[REPLACING_FIELD]
-  // A `doc_edit` carries edits, not a body: the node sends the body they
-  // make, or null when they no longer apply, which changes nothing here.
-  // That body wins over any `body` argument, which a doc_edit never uses and
-  // would otherwise let the caller pick the diff the operator sees.
-  const proposed = (before: string) =>
-    details.proposed_body !== undefined ? (details.proposed_body ?? before) : typeof body === 'string' ? body : ''
-  const diff = (before: string) => {
-    const lines = diffLines(before, proposed(before))
+  const diff = (before: string, after: string) => {
+    const lines = diffLines(before, after)
     return {
       key: REPLACING_FIELD,
       hunks: hunks(lines),
@@ -407,36 +367,14 @@ export function replacement(
     const i = details.issue
     const retitled = typeof args.title === 'string' && args.title.trim() !== '' && args.title !== i.title
     const title = retitled ? `“${i.title}” → “${args.title}”` : `“${i.title}”`
-    const proposed = typeof body === 'string' ? body : i.body
-    const lines = diffLines(i.body, proposed)
-    return {
-      key: REPLACING_FIELD,
-      hunks: hunks(lines),
-      added: lines.filter((l) => l.kind === 'add').length,
-      removed: lines.filter((l) => l.kind === 'del').length,
-      subject: 'issue',
-      label: `edit · #${i.number} ${title}`,
-      created: false,
-      title: i.title,
-      format: null,
-    }
+    return { ...diff(i.body, typeof body === 'string' ? body : i.body), subject: 'issue', label: `edit · #${i.number} ${title}` }
   }
   // A memory no longer there has nothing to diff against: the page says so.
   if (details.memory) {
     const m = details.memory
-    const title = `${m.kind} · ${m.scope}`
-    return { ...diff(m.body), subject: 'memory', label: `edit · ${title}`, created: false, title, format: null }
+    return { ...diff(m.body, typeof body === 'string' ? body : ''), subject: 'memory', label: `edit · ${m.kind} · ${m.scope}` }
   }
-  if (details.document === undefined) return null
-  const current = details.document
-  return {
-    ...diff(current?.body ?? ''),
-    subject: 'document',
-    label: current === null ? 'new document' : `edit · “${current.title}”`,
-    created: current === null,
-    title: current?.title ?? null,
-    format: formatLabel(current?.format ?? null, args.format),
-  }
+  return null
 }
 
 /** One item of a list argument, as the page shows it. */

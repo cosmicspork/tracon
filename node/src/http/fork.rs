@@ -43,9 +43,6 @@ pub struct ForkBody {
     /// What the fork is for, delivered in its first prompt.
     #[serde(default)]
     pub note: String,
-    /// Markdown documents of the channel to hand the fork (slugs).
-    #[serde(default)]
-    pub documents: Vec<String>,
     /// Memories of the channel to hand the fork (ids).
     #[serde(default)]
     pub memories: Vec<String>,
@@ -329,7 +326,6 @@ pub async fn fork_session(
         execute_on: body.execute_on,
     };
     let selection = ContextSelection {
-        documents: body.documents,
         memories: body.memories,
         note: body.note,
     };

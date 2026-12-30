@@ -15,7 +15,7 @@ import { ICON, type IconName } from './icons'
 import { httpsUrl } from './prefill'
 import type { PluginSummary } from './types'
 
-export type BuiltIn = 'home' | 'tasks' | 'sessions' | 'reviews' | 'schedules' | 'docs' | 'memories' | 'plugins' | 'usage'
+export type BuiltIn = 'home' | 'tasks' | 'sessions' | 'reviews' | 'schedules' | 'memories' | 'plugins' | 'usage'
 
 /** The built-in destinations, in today's order. Settings is not one of them: it is fixed. */
 export const BUILT_INS: readonly BuiltIn[] = [
@@ -24,7 +24,6 @@ export const BUILT_INS: readonly BuiltIn[] = [
   'sessions',
   'reviews',
   'schedules',
-  'docs',
   'memories',
   'plugins',
   'usage',
@@ -59,7 +58,6 @@ export const BUILT_IN_INFO: Record<BuiltIn | 'settings', { label: string; href: 
   sessions: { label: 'Sessions', href: '/sessions', hint: 'Every session, running and past' },
   reviews: { label: 'Reviews', href: '/reviews', hint: 'Every review, and what became of each change after it' },
   schedules: { label: 'Schedules', href: '/schedules', hint: 'Sessions started later or on a repeat, by node' },
-  docs: { label: 'Documents', href: '/docs', hint: 'Documents the channels keep' },
   memories: { label: 'Memories', href: '/memories', hint: 'What sessions learned, kept for the next one' },
   plugins: { label: 'Plugins', href: '/plugins', hint: 'Pages installed plugins bring, each framed on its own origin' },
   usage: { label: 'Usage', href: '/usage', hint: 'Sessions, tokens and cost by channel' },
@@ -332,7 +330,6 @@ export function activeKey(path: string, drawn: DrawnEntry[]): string {
     return 'plugins'
   }
   if (path.startsWith('/plugins')) return 'plugins'
-  if (path.startsWith('/docs')) return 'docs'
   if (path.startsWith('/memories')) return 'memories'
   if (path.startsWith('/schedules')) return 'schedules'
   if (path.startsWith('/tasks')) return 'tasks'

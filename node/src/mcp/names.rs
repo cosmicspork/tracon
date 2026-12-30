@@ -224,7 +224,7 @@ mod tests {
         }
         // `id` is a task only on the work tools.
         assert!(
-            resolve_args(&store, "personal", "doc_read", &json!({ "id": task }))
+            resolve_args(&store, "personal", "recall", &json!({ "id": task }))
                 .unwrap()
                 .is_none()
         );
@@ -258,7 +258,6 @@ mod tests {
         ("node_ids", "nodes, named in node.toml"),
         ("device_id", "a paired device"),
         ("device_ids", "paired devices"),
-        ("doc_id", "a document, known by its slug"),
         ("memory_id", "a memory"),
         ("notification_id", "a notification"),
         ("answer_option_id", "one of a question's choices"),
@@ -277,7 +276,6 @@ mod tests {
         all.extend(review::definitions());
         all.extend(check_run::definitions());
         all.extend(memory::definitions());
-        all.extend(docs::definitions(&live.docs.kind));
         all.extend(operator::definitions());
         all.extend(egress::definitions());
         all.extend(fetch::definitions());

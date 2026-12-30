@@ -486,7 +486,7 @@ mod tests {
     /// A Linux node that named nothing (most of them) keeps Podman.
     #[test]
     fn a_linux_file_with_no_runtime_keeps_podman() {
-        let text = "# my node\n[boundary]\nresource_prefix = \"scrd3\"\n\n[docs]\npreview_listen = \"127.0.0.1:7999\"\n";
+        let text = "# my node\n[boundary]\nresource_prefix = \"scrd3\"\n\n[preview]\nlisten = \"127.0.0.1:7999\"\n";
         let (out, said) = linux(text);
         assert!(out.starts_with(text), "{out}");
         assert!(

@@ -2356,6 +2356,9 @@ const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE session ADD COLUMN origin TEXT;
     "#,
+    // 127: the documents pinned to a channel, as operator notes
+    // (`pinned_notes::copy_pinned_documents`).
+    "",
 ];
 
 /// Migrations that SQL alone cannot express, run right after the numbered
@@ -2365,6 +2368,7 @@ type CodeMigration = fn(&Connection) -> rusqlite::Result<()>;
 const CODE_MIGRATIONS: &[(usize, CodeMigration)] = &[
     (51, relax_session_columns),
     (123, super::session_plan::copy_plan_documents),
+    (127, super::pinned_notes::copy_pinned_documents),
 ];
 
 /// The columns a session-less caller leaves empty, as each was declared.

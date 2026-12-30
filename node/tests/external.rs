@@ -6,7 +6,7 @@
 
 #[path = "support/mod.rs"]
 mod support;
-use support::harness::{harness_with, Harness};
+use support::harness::{ask_about_retain, fact, harness_with, retained, Harness};
 use support::http::{call, call_local};
 use support::state;
 
@@ -215,7 +215,7 @@ async fn an_attachment_is_offered_the_channels_tools_but_not_a_review_sessions_v
     let names = list(&h.operator, "work").await;
     for wanted in [
         "recall",
-        "doc_read",
+        "retain",
         "work_ready",
         "work_discover",
         "work_close",
@@ -977,17 +977,13 @@ async fn settled(h: &Harness, id: &str) -> Value {
 async fn a_call_the_operator_decides_returns_at_once_and_runs_once_allowed() {
     state::isolate();
     let h = harness_with(enabled()).await;
-    let id = ask(
-        &h,
-        "doc_write",
-        json!({ "slug": "plan-x", "body": "hello" }),
-    )
-    .await;
-    assert!(h.store.doc_get("work", "plan-x").unwrap().is_none());
+    ask_about_retain(&h);
+    let id = ask(&h, "retain", fact("hello")).await;
+    assert!(h.store.memory_list("work", None, 10).unwrap().is_empty());
     let queue = h.store.open_permission_views().unwrap();
     let card = queue.iter().find(|p| p.id == id).expect("a card for it");
     assert_eq!(card.kind.as_deref(), Some("tool"));
-    assert!(card.title.starts_with("doc_write"), "{}", card.title);
+    assert!(card.title.starts_with("retain"), "{}", card.title);
     assert_eq!(approval(&h, &id, 0).await["state"], "still_waiting");
     assert_eq!(h.store.get_approval(&id).unwrap().unwrap().session_id, None);
 
@@ -995,11 +991,8 @@ async fn a_call_the_operator_decides_returns_at_once_and_runs_once_allowed() {
     assert_eq!(status, StatusCode::OK);
     let out = settled(&h, &id).await;
     assert_eq!(out["state"], "succeeded", "{out}");
-    assert_eq!(out["result"]["slug"], "plan-x", "{out}");
-    assert_eq!(
-        h.store.doc_get("work", "plan-x").unwrap().unwrap().body,
-        "hello"
-    );
+    assert!(out["result"]["id"].is_string(), "{out}");
+    assert_eq!(retained(&h, "work", "hello"), 1);
     assert!(h
         .store
         .open_permission_views()
@@ -1012,18 +1005,14 @@ async fn a_call_the_operator_decides_returns_at_once_and_runs_once_allowed() {
 async fn an_edited_answer_runs_the_tool_with_the_operators_words() {
     state::isolate();
     let h = harness_with(enabled()).await;
-    let id = ask(
-        &h,
-        "doc_write",
-        json!({ "slug": "plan-x", "body": "the agent's draft" }),
-    )
-    .await;
+    ask_about_retain(&h);
+    let id = ask(&h, "retain", fact("the agent's draft")).await;
     let (status, _) = answer(
         &h,
         &id,
         json!({
             "option_id": "allow_once",
-            "arguments": { "slug": "plan-x", "body": "the operator's words" }
+            "arguments": fact("the operator's words")
         }),
     )
     .await;
@@ -1031,17 +1020,15 @@ async fn an_edited_answer_runs_the_tool_with_the_operators_words() {
     let out = settled(&h, &id).await;
     assert_eq!(out["state"], "succeeded", "{out}");
     assert_eq!(out["edited_arguments"]["body"], "the operator's words");
-    let doc = h.store.doc_get("work", "plan-x").unwrap().unwrap();
-    assert_eq!(doc.body, "the operator's words");
+    assert_eq!(retained(&h, "work", "the operator's words"), 1);
+    assert_eq!(retained(&h, "work", "the agent's draft"), 0);
 }
 
 #[tokio::test]
 async fn an_edit_is_held_to_the_same_refusals_as_the_call() {
     state::isolate();
     let h = harness_with(enabled()).await;
-    for rule in h.tools.policy.write().rules.iter_mut() {
-        rule.matches.retain(|m| m != "retain");
-    }
+    ask_about_retain(&h);
     let id = ask(
         &h,
         "retain",
@@ -1072,12 +1059,8 @@ async fn an_edit_is_held_to_the_same_refusals_as_the_call() {
 async fn a_refused_call_says_the_operator_refused_it() {
     state::isolate();
     let h = harness_with(enabled()).await;
-    let id = ask(
-        &h,
-        "doc_write",
-        json!({ "slug": "plan-x", "body": "hello" }),
-    )
-    .await;
+    ask_about_retain(&h);
+    let id = ask(&h, "retain", fact("hello")).await;
     let (status, _) = answer(&h, &id, json!({ "option_id": "reject_once" })).await;
     assert_eq!(status, StatusCode::OK);
     let out = approval(&h, &id, 0).await;
@@ -1091,14 +1074,15 @@ async fn a_refused_call_says_the_operator_refused_it() {
     // Answered once is answered.
     let (status, _) = answer(&h, &id, json!({ "option_id": "allow_once" })).await;
     assert_ne!(status, StatusCode::OK);
-    assert!(h.store.doc_get("work", "plan-x").unwrap().is_none());
+    assert!(h.store.memory_list("work", None, 10).unwrap().is_empty());
 }
 
 #[tokio::test]
 async fn a_refusal_carries_the_operators_reason() {
     state::isolate();
     let h = harness_with(enabled()).await;
-    let id = ask(&h, "doc_write", json!({ "slug": "plan-x", "body": "hi" })).await;
+    ask_about_retain(&h);
+    let id = ask(&h, "retain", fact("hi")).await;
     let (status, _) = answer(
         &h,
         &id,
@@ -1123,8 +1107,9 @@ async fn a_refusal_carries_the_operators_reason() {
 async fn a_request_for_changes_returns_notes_and_a_revised_call_asks_anew() {
     state::isolate();
     let h = harness_with(enabled()).await;
-    let args = json!({ "slug": "plan-x", "body": "draft one" });
-    let id = ask(&h, "doc_write", args.clone()).await;
+    ask_about_retain(&h);
+    let args = fact("draft one");
+    let id = ask(&h, "retain", args.clone()).await;
     let (status, v) = answer(&h, &id, json!({ "option_id": "request_changes" })).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
     assert_eq!(v["error"]["fields"][0]["field"], "notes", "{v}");
@@ -1143,10 +1128,10 @@ async fn a_request_for_changes_returns_notes_and_a_revised_call_asks_anew() {
     assert!(
         out["message"]
             .as_str()
-            .is_some_and(|m| m.contains("call doc_write again")),
+            .is_some_and(|m| m.contains("call retain again")),
         "{out}"
     );
-    assert!(h.store.doc_get("work", "plan-x").unwrap().is_none());
+    assert!(h.store.memory_list("work", None, 10).unwrap().is_empty());
     assert!(h
         .store
         .open_permission_views()
@@ -1154,14 +1139,9 @@ async fn a_request_for_changes_returns_notes_and_a_revised_call_asks_anew() {
         .iter()
         .all(|p| p.id != id));
 
-    let again = ask(&h, "doc_write", args).await;
+    let again = ask(&h, "retain", args).await;
     assert_ne!(again, id, "a settled approval is not asked again");
-    let revised = ask(
-        &h,
-        "doc_write",
-        json!({ "slug": "plan-x", "body": "draft two\n\n## Rollout" }),
-    )
-    .await;
+    let revised = ask(&h, "retain", fact("draft two\n\n## Rollout")).await;
     assert_ne!(revised, id);
 }
 
@@ -1169,16 +1149,12 @@ async fn a_request_for_changes_returns_notes_and_a_revised_call_asks_anew() {
 async fn an_edit_that_does_not_fit_the_tool_is_refused_and_still_waits() {
     state::isolate();
     let h = harness_with(enabled()).await;
-    let id = ask(
-        &h,
-        "doc_write",
-        json!({ "slug": "plan-x", "body": "draft" }),
-    )
-    .await;
+    ask_about_retain(&h);
+    let id = ask(&h, "retain", fact("draft")).await;
     let (status, v) = answer(
         &h,
         &id,
-        json!({ "option_id": "allow_once", "arguments": { "slug": "plan-x", "body": 5 } }),
+        json!({ "option_id": "allow_once", "arguments": { "kind": "fact", "scope": "global", "body": 5 } }),
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
@@ -1186,12 +1162,12 @@ async fn an_edit_that_does_not_fit_the_tool_is_refused_and_still_waits() {
     assert_eq!(fields.len(), 1, "{v}");
     assert_eq!(fields[0]["field"], "body", "{v}");
     assert_eq!(approval(&h, &id, 0).await["state"], "still_waiting");
-    assert!(h.store.doc_get("work", "plan-x").unwrap().is_none());
+    assert!(h.store.memory_list("work", None, 10).unwrap().is_empty());
 
     let (status, _) = answer(
         &h,
         &id,
-        json!({ "option_id": "allow_once", "arguments": { "slug": "plan-x", "body": "fixed" } }),
+        json!({ "option_id": "allow_once", "arguments": fact("fixed") }),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -1290,149 +1266,13 @@ async fn opening_an_approval_claims_it_and_leaving_releases_it() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
-/// A document write opens with its body as the prose and its slug locked: the
-/// body may be rewritten, the document it lands in may not.
-#[tokio::test]
-async fn a_document_card_locks_its_slug_and_takes_an_edited_body() {
-    state::isolate();
-    let h = harness_with(enabled()).await;
-    let id = ask(
-        &h,
-        "doc_write",
-        json!({ "slug": "plan-foo", "body": "# Draft" }),
-    )
-    .await;
-    let (_, v) = call(&h.operator, "GET", &format!("/api/approvals/{id}"), None).await;
-    assert_eq!(v["approval"]["title"], "doc_write plan-foo · new");
-    assert_eq!(v["format"], "markdown");
-    assert_eq!(v["prose_fields"], json!(["body"]));
-    let locked = v["locked_fields"].as_array().unwrap();
-    assert!(
-        locked.contains(&json!("slug")) && locked.contains(&json!("if_hash")),
-        "{v}"
-    );
-
-    let (status, v) = answer(
-        &h,
-        &id,
-        json!({ "option_id": "allow_once", "arguments": { "slug": "plan-bar", "body": "# Draft" } }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
-    assert_eq!(v["error"]["fields"][0]["field"], "slug", "{v}");
-    let (status, _) = answer(
-        &h,
-        &id,
-        json!({ "option_id": "allow_once", "arguments": { "slug": "plan-foo", "body": "# Final" } }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(settled(&h, &id).await["state"], "succeeded");
-    assert_eq!(
-        h.store.doc_get("work", "plan-foo").unwrap().unwrap().body,
-        "# Final"
-    );
-    assert!(h.store.doc_get("work", "plan-bar").unwrap().is_none());
-}
-
-/// Stand a Markdown document at `slug` on the harness channel, as a sync
-/// write would, and return its hash.
-fn seed_document(h: &Harness, slug: &str, body: &str) -> String {
-    let hash = tracon::corpus::hash_body(body);
-    h.store
-        .write_document_change(
-            "n1",
-            "work",
-            slug,
-            "plan",
-            &tracon::mcp::docs::title_of(&[], slug, body),
-            body,
-            &hash,
-            None,
-            false,
-            &tracon::corpus::new_id(),
-            None,
-            None,
-        )
-        .unwrap();
-    hash
-}
-
-/// A write over a document that stands is titled as an edit of it, and its
-/// details carry the document as it is now, for the page to diff against.
-/// An `if_hash` that no longer matches is called stale before anything runs.
-#[tokio::test]
-async fn a_document_edit_card_names_the_document_and_details_carry_its_current_body() {
-    state::isolate();
-    let h = harness_with(enabled()).await;
-    let current = "# Plan: foo\n\nOne.\nTwo.\n";
-    let hash = seed_document(&h, "plan-foo", current);
-    let id = ask(
-        &h,
-        "doc_write",
-        json!({ "slug": "plan-foo", "body": "# Plan: foo\n\nOne.\nThree.\n", "if_hash": hash }),
-    )
-    .await;
-    let (_, v) = call(&h.operator, "GET", &format!("/api/approvals/{id}"), None).await;
-    assert_eq!(
-        v["approval"]["title"], "doc_write plan-foo · edit · \"Plan: foo\"",
-        "{v}"
-    );
-    assert_eq!(v["document"]["body"], current, "{v}");
-    assert_eq!(v["document"]["hash"], hash, "{v}");
-    assert_eq!(v["document"]["format"], "markdown", "{v}");
-    assert_eq!(v["document"]["title"], "Plan: foo", "{v}");
-    assert!(v["document"]["updated_ms"].as_i64().unwrap() > 0, "{v}");
-    assert_eq!(v["stale"], false, "{v}");
-
-    let id = ask(
-        &h,
-        "doc_write",
-        json!({ "slug": "plan-foo", "body": "# Plan: foo\n", "if_hash": "not-the-hash" }),
-    )
-    .await;
-    let (_, v) = call(&h.operator, "GET", &format!("/api/approvals/{id}"), None).await;
-    assert_eq!(v["stale"], true, "{v}");
-}
-
-/// A write to a slug nothing stands at is new: its details carry no document
-/// and nothing to be stale against.
-#[tokio::test]
-async fn a_new_document_card_says_new_and_details_carry_no_document() {
-    state::isolate();
-    let h = harness_with(enabled()).await;
-    let id = ask(
-        &h,
-        "doc_write",
-        json!({ "slug": "plan-new", "body": "# New plan" }),
-    )
-    .await;
-    let (_, v) = call(&h.operator, "GET", &format!("/api/approvals/{id}"), None).await;
-    assert_eq!(v["approval"]["title"], "doc_write plan-new · new", "{v}");
-    assert!(v.as_object().unwrap().contains_key("document"), "{v}");
-    assert_eq!(v["document"], Value::Null, "{v}");
-    assert_eq!(v["stale"], false, "{v}");
-
-    // Once decided, there is nothing to compare: the write has made the
-    // document, and calling the call stale against itself would mislead.
-    let (status, _) = answer(&h, &id, json!({ "option_id": "reject_once" })).await;
-    assert_eq!(status, StatusCode::OK);
-    let (_, v) = call(&h.operator, "GET", &format!("/api/approvals/{id}"), None).await;
-    assert!(
-        v.get("document").is_none() && v.get("stale").is_none(),
-        "{v}"
-    );
-}
-
 /// `retain` runs unattended under the shipped agreements, but a node's policy
 /// can ask for it; then its kind is locked and its body is the prose.
 #[tokio::test]
 async fn a_memory_card_locks_its_kind_and_takes_an_edited_body() {
     state::isolate();
     let h = harness_with(enabled()).await;
-    for rule in h.tools.policy.write().rules.iter_mut() {
-        rule.matches.retain(|m| m != "retain");
-    }
+    ask_about_retain(&h);
     let id = ask(
         &h,
         "retain",
@@ -1682,11 +1522,12 @@ async fn an_amendment_of_a_memory_deleted_while_it_waits_fails_when_allowed() {
 async fn asking_again_while_it_waits_is_the_same_approval() {
     state::isolate();
     let h = harness_with(enabled()).await;
-    let args = json!({ "slug": "plan-x", "body": "hello" });
-    let first = ask(&h, "doc_write", args.clone()).await;
-    let again = ask(&h, "doc_write", args).await;
+    ask_about_retain(&h);
+    let args = fact("hello");
+    let first = ask(&h, "retain", args.clone()).await;
+    let again = ask(&h, "retain", args).await;
     assert_eq!(first, again);
-    let other = ask(&h, "doc_write", json!({ "slug": "plan-x", "body": "else" })).await;
+    let other = ask(&h, "retain", fact("else")).await;
     assert_ne!(first, other);
     let cards = h.store.open_permission_views().unwrap();
     assert_eq!(cards.iter().filter(|p| p.id == first).count(), 1);
@@ -1699,19 +1540,15 @@ async fn an_unanswered_approval_expires() {
     let mut cfg = enabled();
     cfg.session.approval_expiry_secs = 1;
     let h = harness_with(cfg).await;
-    let id = ask(
-        &h,
-        "doc_write",
-        json!({ "slug": "plan-x", "body": "hello" }),
-    )
-    .await;
+    ask_about_retain(&h);
+    let id = ask(&h, "retain", fact("hello")).await;
     tokio::time::sleep(Duration::from_millis(1200)).await;
     let out = approval(&h, &id, 0).await;
     assert_eq!(out["state"], "expired", "{out}");
     assert!(h.store.open_permission_views().unwrap().is_empty());
     let (status, _) = answer(&h, &id, json!({ "option_id": "allow_once" })).await;
     assert_ne!(status, StatusCode::OK);
-    assert!(h.store.doc_get("work", "plan-x").unwrap().is_none());
+    assert!(h.store.memory_list("work", None, 10).unwrap().is_empty());
 }
 
 /// One wait covers several approvals and ends when any one is decided.
@@ -1719,8 +1556,9 @@ async fn an_unanswered_approval_expires() {
 async fn one_wait_covers_a_list_and_returns_when_any_is_decided() {
     state::isolate();
     let h = harness_with(enabled()).await;
-    let a = ask(&h, "doc_write", json!({ "slug": "plan-a", "body": "a" })).await;
-    let b = ask(&h, "doc_write", json!({ "slug": "plan-b", "body": "b" })).await;
+    ask_about_retain(&h);
+    let a = ask(&h, "retain", fact("a")).await;
+    let b = ask(&h, "retain", fact("b")).await;
     let app = h.operator.clone();
     let ids = json!([a.clone(), b.clone()]);
     let started = std::time::Instant::now();
@@ -1765,12 +1603,8 @@ async fn one_wait_covers_a_list_and_returns_when_any_is_decided() {
 async fn an_approval_does_not_run_on_a_stopped_channel() {
     state::isolate();
     let h = harness_with(enabled()).await;
-    let id = ask(
-        &h,
-        "doc_write",
-        json!({ "slug": "plan-x", "body": "hello" }),
-    )
-    .await;
+    ask_about_retain(&h);
+    let id = ask(&h, "retain", fact("hello")).await;
     let (status, _) = call(&h.operator, "POST", "/api/external/work/stop", None).await;
     assert!(status.is_success(), "{status}");
     let (status, _) = answer(&h, &id, json!({ "option_id": "allow_once" })).await;
@@ -1787,7 +1621,7 @@ async fn an_approval_does_not_run_on_a_stopped_channel() {
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    assert!(h.store.doc_get("work", "plan-x").unwrap().is_none());
+    assert!(h.store.memory_list("work", None, 10).unwrap().is_empty());
 }
 /// A GitHub-shaped forge for one pull request whose head the test can move.
 async fn fake_github(head: Arc<std::sync::Mutex<String>>) -> std::net::SocketAddr {
@@ -2129,15 +1963,14 @@ async fn a_labelled_harness_is_shown_by_its_lane() {
 async fn an_approval_carries_the_lane_that_asked() {
     state::isolate();
     let h = harness_with(enabled()).await;
+    ask_about_retain(&h);
     let req = Request::builder()
         .method("POST")
         .uri("/mcp/external/work")
         .header("host", "127.0.0.1:7420")
         .header("content-type", "application/json")
         .header("x-tracon-agent", "tracon:feat/x")
-        .body(Body::from(
-            tool_call("doc_write", json!({ "slug": "plan-x", "body": "hi" })).to_string(),
-        ))
+        .body(Body::from(tool_call("retain", fact("hi")).to_string()))
         .unwrap();
     let res = h.operator.clone().oneshot(req).await.unwrap();
     let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
@@ -2264,17 +2097,11 @@ async fn an_unbound_channel_is_offered_no_brokered_tools() {
 async fn a_card_reaches_an_interface_that_is_already_open() {
     state::isolate();
     let h = harness_with(enabled()).await;
+    ask_about_retain(&h);
     let mut frames = h.bus.subscribe();
 
     let app = h.operator.clone();
-    tokio::spawn(async move {
-        mcp(
-            &app,
-            "work",
-            tool_call("doc_write", json!({ "slug": "plan-x", "body": "hello" })),
-        )
-        .await
-    });
+    tokio::spawn(async move { mcp(&app, "work", tool_call("retain", fact("hello"))).await });
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     let queued = loop {
@@ -2288,11 +2115,7 @@ async fn a_card_reaches_an_interface_that_is_already_open() {
             }
         }
     };
-    assert!(
-        queued[0].title.starts_with("doc_write"),
-        "{}",
-        queued[0].title
-    );
+    assert!(queued[0].title.starts_with("retain"), "{}", queued[0].title);
 }
 
 /// A client that still sends a session id from an older node is answered as
@@ -3054,426 +2877,6 @@ async fn an_item_in_use_takes_its_sessions_project_and_is_not_closed_or_deleted_
     tracon::session::materialize::remove(&session.id);
 }
 
-/// A two-file HTML plan on `work`, archived, as Docs → Import HTML and the
-/// archive toggle leave one.
-fn archived_html_plan(h: &Harness, slug: &str) -> tracon::store::DocumentRow {
-    use tracon::corpus::html::HtmlFile;
-    let (row, _) = h
-        .store
-        .write_html_document_change(
-            &[],
-            "n1",
-            "work",
-            slug,
-            "plan-folder",
-            "index.html",
-            vec![
-                HtmlFile {
-                    path: "index.html".into(),
-                    bytes: b"<title>October</title><link rel=stylesheet href=style.css>".to_vec(),
-                },
-                HtmlFile {
-                    path: "style.css".into(),
-                    bytes: b"body { color: red }".to_vec(),
-                },
-            ],
-            None,
-            true,
-            Some(true),
-            None,
-        )
-        .unwrap();
-    row
-}
-
-/// Bundle rows still live for one generation of a document.
-fn live_bundle_rows(h: &Harness, hash: &str) -> i64 {
-    h.store
-        .conn()
-        .query_row(
-            "SELECT (SELECT COUNT(*) FROM document_bundle_file
-                     WHERE document_hash = ?1 AND deleted = 0) +
-                    (SELECT COUNT(*) FROM document_bundle_chunk
-                     WHERE document_hash = ?1 AND deleted = 0)",
-            [hash],
-            |row| row.get(0),
-        )
-        .unwrap()
-}
-
-/// The case that was refused after approval: Markdown, with the hash
-/// `doc_read` gave, over an archived HTML plan. The card says what goes;
-/// allowing it converts the document in place and retires its bundle.
-#[tokio::test]
-async fn markdown_written_over_an_archived_html_plan_converts_it_and_keeps_it_archived() {
-    state::isolate();
-    let h = harness_with(enabled()).await;
-    let html = archived_html_plan(&h, "plan-hdr-october-2026");
-    let (_, v) = mcp(
-        &h.operator,
-        "work",
-        tool_call("doc_read", json!({ "slug": "plan-hdr-october-2026" })),
-    )
-    .await;
-    let (_, read) = outcome(&v);
-    assert_eq!(read["format"], "html", "{read}");
-    assert_eq!(read["hash"], html.hash.as_str(), "{read}");
-
-    let id = ask(
-        &h,
-        "doc_write",
-        json!({ "slug": "plan-hdr-october-2026", "body": "# Markdown", "if_hash": read["hash"] }),
-    )
-    .await;
-    let row = h.store.get_approval(&id).unwrap().unwrap();
-    assert_eq!(
-        row.title,
-        "doc_write plan-hdr-october-2026 · edit · \"October\" (converts HTML to Markdown; drops 2 files of its HTML bundle)"
-    );
-    let (status, _) = answer(&h, &id, json!({ "option_id": "allow_once" })).await;
-    assert_eq!(status, StatusCode::OK);
-    let out = settled(&h, &id).await;
-    assert_eq!(out["state"], "succeeded", "{out}");
-    assert_eq!(out["result"]["format"], "markdown", "{out}");
-
-    let (_, v) = mcp(
-        &h.operator,
-        "work",
-        tool_call("doc_read", json!({ "slug": "plan-hdr-october-2026" })),
-    )
-    .await;
-    let (_, read) = outcome(&v);
-    assert_eq!(read["format"], "markdown", "{read}");
-    assert_eq!(read["archived"], true, "{read}");
-    assert_eq!(read["body"], "# Markdown", "{read}");
-    assert_eq!(read["entry_path"], Value::Null, "{read}");
-    assert_eq!(live_bundle_rows(&h, &html.hash), 0);
-    assert_eq!(
-        h.store
-            .doc_get("work", "plan-hdr-october-2026")
-            .unwrap()
-            .unwrap()
-            .id,
-        html.id
-    );
-}
-
-/// An agent's HTML is stored as the operator's import is, and the card shows
-/// it as source with its format locked.
-#[tokio::test]
-async fn an_html_doc_write_is_a_single_file_bundle_shown_on_its_card_as_source() {
-    state::isolate();
-    let h = harness_with(enabled()).await;
-    let page = "<!doctype html><title>Report</title><script>document.title = 'x'</script>";
-    let id = ask(
-        &h,
-        "doc_write",
-        json!({ "slug": "ref-report", "body": page, "format": "html" }),
-    )
-    .await;
-    let (_, v) = call(&h.operator, "GET", &format!("/api/approvals/{id}"), None).await;
-    assert_eq!(
-        v["approval"]["title"],
-        "doc_write ref-report · new (as HTML)"
-    );
-    assert_eq!(v["format"], "source", "{v}");
-    assert!(
-        v["locked_fields"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("format")),
-        "{v}"
-    );
-    let (status, _) = answer(&h, &id, json!({ "option_id": "allow_once" })).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(settled(&h, &id).await["state"], "succeeded");
-
-    let doc = h.store.doc_get("work", "ref-report").unwrap().unwrap();
-    assert_eq!(doc.format, "html");
-    assert_eq!(doc.title, "Report");
-    assert_eq!(doc.entry_path.as_deref(), Some("ref-report.html"));
-    assert_eq!(doc.source_name.as_deref(), Some("ref-report.html"));
-    let files = h.store.read_html_bundle(&doc).unwrap();
-    assert_eq!(files.len(), 1);
-    assert_eq!(files[0].path, "ref-report.html");
-    assert_eq!(files[0].bytes, page.as_bytes());
-
-    // Replacing a multi-file bundle keeps its entry and says what it drops.
-    let html = archived_html_plan(&h, "plan-folder");
-    let id = ask(
-        &h,
-        "doc_write",
-        json!({ "slug": "plan-folder", "body": "<title>One</title>", "format": "html",
-                "if_hash": html.hash }),
-    )
-    .await;
-    assert_eq!(
-        h.store.get_approval(&id).unwrap().unwrap().title,
-        "doc_write plan-folder · edit · \"October\" (drops 1 file of its HTML bundle)"
-    );
-    let (status, _) = answer(&h, &id, json!({ "option_id": "allow_once" })).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(settled(&h, &id).await["state"], "succeeded");
-    let doc = h.store.doc_get("work", "plan-folder").unwrap().unwrap();
-    assert_eq!(doc.entry_path.as_deref(), Some("index.html"));
-    assert_eq!(doc.source_name.as_deref(), Some("plan-folder"));
-    assert_eq!(doc.archived, 1);
-    assert_eq!(h.store.read_html_bundle(&doc).unwrap().len(), 1);
-    assert_eq!(live_bundle_rows(&h, &html.hash), 0);
-}
-
-/// A write that could not run once allowed is refused before it is held:
-/// nothing reaches the operator's queue.
-#[tokio::test]
-async fn a_document_call_that_cannot_run_is_refused_before_it_is_held() {
-    state::isolate();
-    let h = harness_with(enabled()).await;
-    // An over-limit HTML body is refused the same way
-    // (`docs::tests::an_html_body_over_the_file_limit_is_refused_before_asking`);
-    // this door's own request limit is lower still.
-    for (name, args, says) in [
-        (
-            "doc_write",
-            json!({ "slug": "ref-x", "body": "x", "format": "pdf" }),
-            "format",
-        ),
-        ("doc_write", json!({ "slug": "Ref X", "body": "x" }), "slug"),
-        ("doc_delete", json!({ "slug": "../x" }), "slug"),
-        ("doc_delete", json!({ "slug": "shown-abc" }), "show_work"),
-        ("doc_archive", json!({ "slug": "plan-x" }), "archived"),
-        (
-            "doc_archive",
-            json!({ "slug": "shown-abc", "archived": true }),
-            "show_work",
-        ),
-    ] {
-        let (_, v) = mcp(&h.operator, "work", tool_call(name, args)).await;
-        let (err, out) = outcome(&v);
-        assert!(err, "{name}: {out}");
-        assert!(
-            out.as_str().is_some_and(|m| m.contains(says)),
-            "{name}: {out}"
-        );
-    }
-    assert!(h.store.open_permission_views().unwrap().is_empty());
-}
-
-/// `doc_delete` is always asked, refuses a version the agent has not read,
-/// and takes an HTML document's bundle with it.
-#[tokio::test]
-async fn doc_delete_is_asked_conflicts_on_a_stale_hash_and_removes_the_bundle() {
-    state::isolate();
-    let h = harness_with(enabled()).await;
-    let html = archived_html_plan(&h, "note-page");
-
-    // Working notes are written unattended; deleting one still asks.
-    let id = ask(
-        &h,
-        "doc_delete",
-        json!({ "slug": "note-page", "if_hash": "stale" }),
-    )
-    .await;
-    assert_eq!(
-        h.store.get_approval(&id).unwrap().unwrap().title,
-        "doc_delete note-page"
-    );
-    let (status, _) = answer(&h, &id, json!({ "option_id": "allow_once" })).await;
-    assert_eq!(status, StatusCode::OK);
-    let out = settled(&h, &id).await;
-    assert_eq!(out["state"], "failed", "{out}");
-    assert!(
-        out["reason"]
-            .as_str()
-            .is_some_and(|r| r.contains("changed since it was read")),
-        "{out}"
-    );
-    assert!(h.store.doc_get("work", "note-page").unwrap().is_some());
-
-    let id = ask(
-        &h,
-        "doc_delete",
-        json!({ "slug": "note-page", "if_hash": html.hash }),
-    )
-    .await;
-    let (status, _) = answer(&h, &id, json!({ "option_id": "allow_once" })).await;
-    assert_eq!(status, StatusCode::OK);
-    let out = settled(&h, &id).await;
-    assert_eq!(out["state"], "succeeded", "{out}");
-    assert_eq!(out["result"]["deleted"], true, "{out}");
-    assert!(h.store.doc_get("work", "note-page").unwrap().is_none());
-    assert_eq!(live_bundle_rows(&h, &html.hash), 0);
-}
-
-/// `doc_archive` is always asked, even for a working note, with a card that
-/// names the slug, the action and the document's title; it refuses a version
-/// the agent has not read, is pinned to the version it was asked about, and
-/// restores by the same hash, which archiving does not change.
-#[tokio::test]
-async fn doc_archive_is_asked_conflicts_on_a_stale_hash_and_restores() {
-    state::isolate();
-    let h = harness_with(enabled()).await;
-    let (_, v) = mcp(
-        &h.operator,
-        "work",
-        tool_call(
-            "doc_write",
-            json!({ "slug": "note-shipped", "body": "# Shipped work\n\ndone" }),
-        ),
-    )
-    .await;
-    let (err, out) = outcome(&v);
-    assert!(!err && out["state"] != "awaiting_operator", "{out}");
-    let hash = out["hash"].as_str().unwrap().to_string();
-
-    // A stale hash is held as asked and fails once allowed; nothing changes.
-    let id = ask(
-        &h,
-        "doc_archive",
-        json!({ "slug": "note-shipped", "archived": true, "if_hash": "stale" }),
-    )
-    .await;
-    assert_eq!(
-        h.store.get_approval(&id).unwrap().unwrap().title,
-        "doc_archive note-shipped · archive · \"Shipped work\""
-    );
-    let (status, _) = answer(&h, &id, json!({ "option_id": "allow_once" })).await;
-    assert_eq!(status, StatusCode::OK);
-    let out = settled(&h, &id).await;
-    assert_eq!(out["state"], "failed", "{out}");
-    assert!(
-        out["reason"]
-            .as_str()
-            .is_some_and(|r| r.contains("changed since it was read")),
-        "{out}"
-    );
-    let doc = h.store.doc_get("work", "note-shipped").unwrap().unwrap();
-    assert_eq!(doc.archived, 0);
-
-    // Without an if_hash, the held call is pinned to the document as asked.
-    let id = ask(
-        &h,
-        "doc_archive",
-        json!({ "slug": "note-shipped", "archived": true }),
-    )
-    .await;
-    let row = h.store.get_approval(&id).unwrap().unwrap();
-    let held: Value = serde_json::from_str(&row.arguments).unwrap();
-    assert_eq!(held["if_hash"], hash.as_str(), "{held}");
-    let (status, _) = answer(&h, &id, json!({ "option_id": "allow_once" })).await;
-    assert_eq!(status, StatusCode::OK);
-    let out = settled(&h, &id).await;
-    assert_eq!(out["state"], "succeeded", "{out}");
-    assert_eq!(out["result"]["archived"], true, "{out}");
-    let doc = h.store.doc_get("work", "note-shipped").unwrap().unwrap();
-    assert_eq!((doc.archived, doc.hash.as_str()), (1, hash.as_str()));
-
-    // Restoring is asked as well, and names itself so.
-    let id = ask(
-        &h,
-        "doc_archive",
-        json!({ "slug": "note-shipped", "archived": false, "if_hash": hash }),
-    )
-    .await;
-    assert_eq!(
-        h.store.get_approval(&id).unwrap().unwrap().title,
-        "doc_archive note-shipped · restore · \"Shipped work\""
-    );
-    let (status, _) = answer(&h, &id, json!({ "option_id": "allow_once" })).await;
-    assert_eq!(status, StatusCode::OK);
-    let out = settled(&h, &id).await;
-    assert_eq!(out["state"], "succeeded", "{out}");
-    assert_eq!(out["result"]["archived"], false, "{out}");
-    assert_eq!(
-        h.store
-            .doc_get("work", "note-shipped")
-            .unwrap()
-            .unwrap()
-            .archived,
-        0
-    );
-}
-
-/// A working note is written unattended, but not when the write would
-/// convert an HTML page or drop files of its bundle: that is always asked,
-/// and the held call is pinned to the document it was asked about.
-#[tokio::test]
-async fn a_working_note_write_that_reshapes_an_html_page_is_asked_and_pinned() {
-    state::isolate();
-    let h = harness_with(enabled()).await;
-    let (_, v) = mcp(
-        &h.operator,
-        "work",
-        tool_call(
-            "doc_write",
-            json!({ "slug": "note-plain", "body": "# Plain" }),
-        ),
-    )
-    .await;
-    let (err, out) = outcome(&v);
-    assert!(!err && out["state"] != "awaiting_operator", "{out}");
-
-    let html = archived_html_plan(&h, "note-page");
-    let id = ask(
-        &h,
-        "doc_write",
-        json!({ "slug": "note-page", "body": "# Markdown" }),
-    )
-    .await;
-    let row = h.store.get_approval(&id).unwrap().unwrap();
-    assert!(
-        row.title.contains("converts HTML to Markdown"),
-        "{}",
-        row.title
-    );
-    let held: Value = serde_json::from_str(&row.arguments).unwrap();
-    assert_eq!(held["if_hash"], html.hash.as_str(), "{held}");
-}
-
-/// A call held without an `if_hash` runs against the document it was asked
-/// about: a change made while it waited conflicts rather than being replaced.
-#[tokio::test]
-async fn a_held_write_conflicts_when_the_document_changed_while_it_waited() {
-    state::isolate();
-    let h = harness_with(enabled()).await;
-    let allow = |id: String| {
-        let h = &h;
-        async move {
-            let (status, _) = answer(h, &id, json!({ "option_id": "allow_once" })).await;
-            assert_eq!(status, StatusCode::OK);
-            settled(h, &id).await
-        }
-    };
-    let id = ask(
-        &h,
-        "doc_write",
-        json!({ "slug": "plan-pin", "body": "# One" }),
-    )
-    .await;
-    assert_eq!(allow(id).await["state"], "succeeded");
-    let first = h.store.doc_get("work", "plan-pin").unwrap().unwrap();
-
-    let waiting = ask(
-        &h,
-        "doc_write",
-        json!({ "slug": "plan-pin", "body": "# Two" }),
-    )
-    .await;
-    let id = ask(
-        &h,
-        "doc_write",
-        json!({ "slug": "plan-pin", "body": "# Three", "if_hash": first.hash }),
-    )
-    .await;
-    assert_eq!(allow(id).await["state"], "succeeded");
-
-    let out = allow(waiting).await;
-    assert_eq!(out["state"], "failed", "{out}");
-    assert_eq!(
-        h.store.doc_get("work", "plan-pin").unwrap().unwrap().body,
-        "# Three"
-    );
-}
-
 /// SQL is the `sql-review` plugin's: the shipped agreements (bundle v25 on)
 /// name its reads in `brokered-reads`, so they run unattended with no
 /// `[[plugin]]` entry and are lent the channel's `sql-read` account, while
@@ -3603,6 +3006,7 @@ async fn an_external_harness_calls_a_plugins_tool_as_itself() {
 async fn a_tool_the_channel_is_not_offered_is_refused_before_anything_is_asked() {
     state::isolate();
     let h = harness_with(enabled()).await;
+    ask_about_retain(&h);
     let names = list(&h.operator, "work").await;
     for name in ["no_such_tool", "absent__query"] {
         assert!(!names.iter().any(|n| n == name), "{name} in {names:?}");
@@ -3634,12 +3038,7 @@ async fn a_tool_the_channel_is_not_offered_is_refused_before_anything_is_asked()
     assert!(h.store.open_permission_views().unwrap().is_empty());
 
     // A tool it is offered still goes to the policy, and is asked.
-    let id = ask(
-        &h,
-        "doc_write",
-        json!({ "slug": "plan-y", "body": "hello" }),
-    )
-    .await;
+    let id = ask(&h, "retain", fact("hello")).await;
     let queue = h.store.open_permission_views().unwrap();
     assert!(queue.iter().any(|p| p.id == id), "{queue:?}");
 }

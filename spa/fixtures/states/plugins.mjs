@@ -38,7 +38,6 @@ const CUSTOM_NAV = JSON.stringify([
   { kind: 'plugin', name: 'workboard' },
   { kind: 'builtin', id: 'tasks' },
   { kind: 'builtin', id: 'sessions' },
-  { kind: 'builtin', id: 'docs' },
   { kind: 'builtin', id: 'memories', hidden: true },
   { kind: 'builtin', id: 'plugins' },
   { kind: 'builtin', id: 'usage' },

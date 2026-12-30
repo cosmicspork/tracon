@@ -4722,14 +4722,13 @@ async fn a_demonstration_reports_when_its_document_has_since_changed() {
     state::isolate();
     let f = fixture(test_name!(), WITH_GH).await;
 
-    let (status, _) = f
-        .call(
-            "PUT",
-            "/api/docs/work/playbook",
-            Some(json!({ "body": "# Playbook\n\noriginal content" })),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK);
+    support::rows::stored_document(
+        &f.store,
+        "work",
+        "playbook",
+        "# Playbook\n\noriginal content",
+        false,
+    );
 
     let v = f.tool("s1", "submit_review", f.submit_args()).await;
     let id = v["review_id"]
@@ -4764,14 +4763,13 @@ async fn a_demonstration_reports_when_its_document_has_since_changed() {
     assert_eq!(demos[0]["stale"], false, "{body}");
 
     // The document changes after the demonstration was attached.
-    let (status, _) = f
-        .call(
-            "PUT",
-            "/api/docs/work/playbook",
-            Some(json!({ "body": "# Playbook\n\nrewritten content" })),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK);
+    support::rows::stored_document(
+        &f.store,
+        "work",
+        "playbook",
+        "# Playbook\n\nrewritten content",
+        false,
+    );
 
     let (status, body) = f.call("GET", &format!("/api/reviews/{id}"), None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -8032,19 +8030,6 @@ async fn shown_work_is_on_the_review_until_the_candidate_moves() {
         .collect();
     paths.sort();
     assert_eq!(paths, ["show/img/a.png", "show/index.html"]);
-
-    // An agent cannot rewrite what it showed after the fact.
-    let refused = f
-        .tool(
-            "s1",
-            "doc_write",
-            json!({ "slug": slug, "body": "# edited" }),
-        )
-        .await;
-    assert!(
-        refused["error"].to_string().contains("show_work"),
-        "{refused}"
-    );
 
     // The session carries it too, read against nothing.
     let (_, session) = f.call("GET", "/api/sessions/s1", None).await;

@@ -448,7 +448,6 @@ async fn a_late_joiner_backfills_records_from_each_site() {
     let (html, html_changes) = a
         .store
         .write_html_document_change(
-            &[],
             &ai,
             "personal",
             "ref-bundle",
@@ -572,52 +571,50 @@ async fn a_late_joiner_backfills_records_from_each_site() {
     assert!(last_chunk_ix < document_ix);
 }
 
-/// Converting an HTML document to Markdown travels as one ordered batch: the
-/// peer applies the Markdown row and then the old generation's tombstones,
-/// and is left with no live bundle rows behind a Markdown document.
+/// Replacing an HTML document travels as one ordered batch: the peer applies
+/// the new row and then the old generation's tombstones, and is left with no
+/// live bundle rows of the page it replaced.
 #[tokio::test]
-async fn a_peer_receives_an_html_to_markdown_conversion_with_its_bundle_tombstones() {
+async fn a_peer_receives_a_replaced_html_document_with_the_old_bundles_tombstones() {
     state::isolate();
     let (_hub, a, b) = pair().await;
     let ai = a.id.node_id();
-    let html = tracon::mcp::docs::write_document_as(
-        &a.store,
-        &a.bus,
-        &[],
-        &ai,
-        "personal",
-        "ref-flip",
-        tracon::mcp::docs::Format::Html,
-        "<title>Flip</title><p>a page</p>",
-        None,
-        true,
-        Some(true),
-        None,
-    )
-    .unwrap();
+    let write = |body: &str, over: Option<&str>| {
+        let (row, changes) = a
+            .store
+            .write_html_document_change(
+                &ai,
+                "personal",
+                "shown-flip",
+                "page",
+                "index.html",
+                vec![tracon::corpus::html::HtmlFile {
+                    path: "index.html".into(),
+                    bytes: body.as_bytes().to_vec(),
+                }],
+                over,
+                over.is_none(),
+                Some(true),
+                None,
+            )
+            .unwrap();
+        a.bus.publish(Frame::Changes {
+            channel: "personal".into(),
+            changes,
+        });
+        row
+    };
+    let html = write("<title>Flip</title><p>a page</p>", None);
     wait_for("B to receive the HTML document", || {
         b.store
-            .doc_get("personal", "ref-flip")
+            .doc_get("personal", "shown-flip")
             .ok()
             .flatten()
             .is_some_and(|d| d.format == "html" && b.store.read_html_bundle(&d).is_ok())
     })
     .await;
 
-    tracon::mcp::docs::write_document(
-        &a.store,
-        &a.bus,
-        &[],
-        &ai,
-        "personal",
-        "ref-flip",
-        "# Flip\n\nNow Markdown.",
-        Some(&html.hash),
-        false,
-        None,
-        None,
-    )
-    .unwrap();
+    let second = write("<title>Flip</title><p>another</p>", Some(&html.hash));
     let live = |store: &Store| -> i64 {
         store
             .conn()
@@ -631,20 +628,19 @@ async fn a_peer_receives_an_html_to_markdown_conversion_with_its_bundle_tombston
             )
             .unwrap()
     };
-    wait_for("B to convert and retire the bundle", || {
+    wait_for("B to take the new page and retire the old bundle", || {
         b.store
-            .doc_get("personal", "ref-flip")
+            .doc_get("personal", "shown-flip")
             .ok()
             .flatten()
-            .is_some_and(|d| d.format == "markdown")
+            .is_some_and(|d| d.hash == second.hash)
             && live(&b.store) == 0
     })
     .await;
-    let converted = b.store.doc_get("personal", "ref-flip").unwrap().unwrap();
-    assert_eq!(converted.id, html.id);
-    assert_eq!(converted.archived, 1);
-    assert_eq!(converted.body, "# Flip\n\nNow Markdown.");
-    assert_eq!(converted.entry_path, None);
+    let replaced = b.store.doc_get("personal", "shown-flip").unwrap().unwrap();
+    assert_eq!(replaced.id, html.id);
+    assert_eq!(replaced.archived, 1);
+    assert_eq!(replaced.body, "<title>Flip</title><p>another</p>");
     let tombstones: i64 = b
         .store
         .conn()

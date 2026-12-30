@@ -38,8 +38,6 @@ import type {
   PluginOffered,
   PluginSummary,
   PluginUiOpen,
-  DocKindInfo,
-  Document,
   EnrollStatus,
   Event,
   ForgeList,
@@ -69,7 +67,6 @@ import type {
   ProviderInfo,
   PushDevice,
   Queue,
-  RecallHit,
   RecentRepo,
   PreparationPreview,
   RepoReadiness,
@@ -109,21 +106,10 @@ import type {
   AlsoRead,
 } from './types'
 
-import type { HtmlBundleSelection } from './html-bundle'
 import type { CreationOptionsJSON, RequestOptionsJSON } from './passkey'
 import type { DeviceApprovalView, DeviceProof, DeviceStart } from './device'
 import type { AnswerProblem, ApprovalDetails } from './approval'
 import type { Outgoing, OutgoingAsked } from './outgoing'
-
-/** A document edit that lost to another: the current state comes back. */
-export class DocConflict extends Error {
-  constructor(
-    public hash: string,
-    public body: string,
-  ) {
-    super('the document changed since it was read')
-  }
-}
 
 /** Another device saved the review draft first; `current` is what it saved. */
 export class ReviewDraftConflict extends Error {
@@ -405,7 +391,7 @@ export const api = {
     call<{ revoked: string }>('DELETE', nodePath(node, `/api/authority/grants/${encodeURIComponent(id)}`)),
   exportTransfer: (body: {
     candidate_id: string
-    context?: { documents?: string[]; memories?: string[]; note?: string }
+    context?: { memories?: string[]; note?: string }
     destination_node?: string
     delivery?: 'portable' | 'mesh'
     /** `move` takes the candidate's session over and closes it once the receiver imports. */
@@ -875,103 +861,9 @@ export const api = {
    */
   previewApproval: (id: string, args: Record<string, unknown>) =>
     call<Pick<ApprovalDetails, 'preview' | 'allow_blocked' | 'plugin'>>('POST', `/api/approvals/${id}/preview`, { arguments: args }),
-  // Documents: read by slug, search by content, edit with the hash last read.
-  docs: (channel?: string, kind?: string, archived = false) => {
-    const q = new URLSearchParams()
-    if (channel) q.set('channel', channel)
-    if (kind) q.set('kind', kind)
-    if (archived) q.set('archived', 'true')
-    const s = q.toString()
-    return call<{ docs: Document[] }>('GET', `/api/docs${s ? `?${s}` : ''}`)
-  },
-  searchDocs: (text: string, channel?: string, kind?: string) => {
-    const q = new URLSearchParams({ q: text })
-    if (channel) q.set('channel', channel)
-    if (kind) q.set('kind', kind)
-    return call<{ hits: RecallHit[]; text_only?: boolean }>('GET', `/api/docs?${q}`)
-  },
-  doc: (channel: string, slug: string) => call<Document>('GET', `/api/docs/${channel}/${slug}`),
-  docKinds: () => call<{ kinds: DocKindInfo[] }>('GET', '/api/docs/kinds'),
-  putDoc: async (
-    channel: string,
-    slug: string,
-    body: string,
-    ifMatch?: string,
-    archived?: boolean,
-    pinned?: boolean,
-  ): Promise<Document> => {
-    const res = await fetch(`/api/docs/${channel}/${slug}`, {
-      method: 'PUT',
-      headers: {
-        'content-type': 'application/json',
-        ...(ifMatch ? { 'if-match': ifMatch } : { 'if-none-match': '*' }),
-      },
-      body: JSON.stringify({
-        body,
-        ...(archived === undefined ? {} : { archived }),
-        ...(pinned === undefined ? {} : { pinned }),
-      }),
-    })
-    const text = await res.text()
-    let json: { error?: { message?: string }; hash?: string; body?: string } | null = null
-    try {
-      json = text ? JSON.parse(text) : null
-    } catch {
-      json = null
-    }
-    if (res.status === 412) throw new DocConflict(json?.hash ?? '', json?.body ?? '')
-    if (!res.ok) throw new ApiError(res.status, json?.error?.message ?? failureText(res.status, res.statusText, text))
-    return json as unknown as Document
-  },
-  importHtml: async (
-    channel: string,
-    slug: string,
-    selection: HtmlBundleSelection,
-    ifMatch?: string,
-  ): Promise<Document> => {
-    const body = new FormData()
-    body.append('source_name', selection.sourceName)
-    body.append('entry_path', selection.entryPath)
-    for (const selected of selection.files) body.append('files', selected.file, selected.path)
-    const res = await fetch(`/api/docs/${channel}/${slug}/html`, {
-      method: 'POST',
-      headers: ifMatch ? { 'if-match': ifMatch } : { 'if-none-match': '*' },
-      body,
-    })
-    const text = await res.text()
-    let json: { error?: { message?: string }; hash?: string; body?: string } | null = null
-    try {
-      json = text ? JSON.parse(text) : null
-    } catch {
-      json = null
-    }
-    if (res.status === 412) throw new DocConflict(json?.hash ?? '', json?.body ?? '')
-    if (!res.ok) throw new ApiError(res.status, json?.error?.message ?? failureText(res.status, res.statusText, text))
-    return json as unknown as Document
-  },
-  previewDoc: (channel: string, slug: string) =>
-    call<{ url: string; expires_ms: number }>('POST', `/api/docs/${channel}/${slug}/preview`),
-  downloadDoc: async (channel: string, slug: string): Promise<{ blob: Blob; filename: string }> => {
-    const res = await fetch(`/api/docs/${channel}/${slug}/download`)
-    if (!res.ok) {
-      const text = await res.text()
-      let message = failureText(res.status, res.statusText, text)
-      try {
-        message = JSON.parse(text)?.error?.message ?? message
-      } catch {
-        // Keep the non-JSON response.
-      }
-      throw new ApiError(res.status, message)
-    }
-    const disposition = res.headers.get('content-disposition') ?? ''
-    const filename = disposition.match(/filename="([^"]+)"/)?.[1] ?? `${slug}.html`
-    return { blob: await res.blob(), filename }
-  },
-  archiveDoc: (channel: string, slug: string, archived: boolean) =>
-    call<Document>('PUT', `/api/docs/${channel}/${slug}`, { archived }),
-  pinDoc: (channel: string, slug: string, pinned: boolean) =>
-    call<Document>('PUT', `/api/docs/${channel}/${slug}`, { pinned }),
-  deleteDoc: (channel: string, slug: string) => call<void>('DELETE', `/api/docs/${channel}/${slug}`),
+  /** Mint an isolated preview of one piece of shown work's page or files. */
+  previewShown: (channel: string, slug: string) =>
+    call<{ url: string; expires_ms: number }>('POST', `/api/shown/${channel}/${slug}/preview`),
   // Memories: browse a channel's, edit one's body in place, or delete it.
   memories: (channel: string, state?: string) => {
     const q = new URLSearchParams({ channel })

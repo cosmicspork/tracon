@@ -49,7 +49,7 @@
 
 <div class="form on-s2">
   <p class="note">
-    <b>{provider}</b> is saved. It can also embed the memories and documents of a channel, so search there finds what means the same and not only the same words. This starts once the node restarts.
+    <b>{provider}</b> is saved. It can also embed the memories of a channel, so search there finds what means the same and not only the same words. This starts once the node restarts.
   </p>
   <label class="field">
     <span>Embedding model</span>

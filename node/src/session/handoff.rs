@@ -160,8 +160,9 @@ pub struct Item {
     pub title: String,
     pub state: String,
     pub body: String,
-    /// The plan an older release wrote for it, by its document slug. One its
-    /// session wrote is in the brief, and `plan_read` returns it.
+    /// The plan an older release wrote for it, by its document slug: for a
+    /// receiver of that release, which points its session there. The brief
+    /// has the plan's words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<String>,
 }
@@ -341,11 +342,6 @@ pub fn compose(c: &Compose<'_>) -> String {
                 quote(&capped(&item.body, ITEM_BODY_CHARS))
             ));
         }
-        if let Some(slug) = &item.plan {
-            note.push_str(&format!(
-                "\n\nIts plan is document `{slug}`; `doc_read` returns it whole."
-            ));
-        }
     }
     let id = c.old_id;
     match c.bundle {
@@ -419,6 +415,14 @@ pub fn head_branch(backend: &dyn Backend, workspace: &str) -> Option<String> {
         .filter(|branch| !branch.is_empty())
 }
 
+/// The words of the plan an older release wrote for `old`'s item as a
+/// document, which no session here is recorded to have written.
+fn older_plan(store: &Store, old: &SessionRow) -> Option<String> {
+    let item = store.work_get(old.work_item_id.as_deref()?).ok()??;
+    let plan = crate::plans::of_item(store, &item).ok()??;
+    plan.slug.is_some().then_some(plan.body)
+}
+
 /// `brief.md`: what `old` was asked and said, without tool output.
 pub fn brief(store: &Store, old: &SessionRow) -> String {
     let events = saved::session_events(store, &old.id).unwrap_or_default();
@@ -480,6 +484,9 @@ pub fn brief(store: &Store, old: &SessionRow) -> String {
             saved::utc(plan.written_ms),
             plan.body
         ));
+    }
+    if let Some(plan) = older_plan(store, old) {
+        out.push_str(&format!("\n## The plan of its work item\n\n{plan}\n"));
     }
     let reviews = store.reviews_of_session(&old.id).unwrap_or_default();
     if !reviews.is_empty() {
@@ -863,6 +870,7 @@ pub fn take_inbound(workspace_id: &str, scratch: &Path) -> bool {
 mod tests {
     use super::*;
     use crate::store::NewEvent;
+    use tracon_sync::ChangeOp;
 
     fn row(id: &str, from: Option<&str>) -> SessionRow {
         let mut s = crate::review::checks::tests::session_row(id, "/src/r");
@@ -966,7 +974,7 @@ mod tests {
     }
 
     #[test]
-    fn a_linked_item_is_told_with_its_body_and_plan() {
+    fn a_linked_item_is_told_with_its_body() {
         let (_, old) = two_hops();
         let ctx = Context {
             kind: Kind::Continue,
@@ -986,7 +994,8 @@ mod tests {
         let prompt = ctx.prompt("Why.");
         assert!(prompt.contains("work item it-1 (Fix the invoices), now open"));
         assert!(prompt.contains("> Totals are off by a cent."));
-        assert!(prompt.contains("document `plan-invoices`"));
+        // Its plan is in the brief and the orientation, not behind a tool.
+        assert!(!prompt.contains("plan-invoices"));
         assert!(prompt.contains(&format!("on branch `{}`", old.branch)));
         assert!(!prompt.contains("HEAD is on"));
     }
@@ -1023,6 +1032,36 @@ mod tests {
         assert!(brief.contains("I will start with the schema."));
         assert!(brief.contains("also: keep the API stable"));
         assert!(!brief.contains("SECRET TOOL OUTPUT"));
+    }
+
+    /// A plan an older release kept as a document has no tool to read it by,
+    /// so the brief carries its words.
+    #[test]
+    fn the_brief_has_the_plan_an_older_release_kept_as_a_document() {
+        let (store, mut old) = two_hops();
+        old.work_item_id = Some("it-1".into());
+        for (table, id, row) in [
+            (
+                "work_item",
+                "it-1",
+                json!({ "channel": old.channel, "title": "Invoices", "state": "open",
+                        "phase_plan_slug": "plan-it-1", "created_ms": 1, "updated_ms": 1 }),
+            ),
+            (
+                "document",
+                "d1",
+                json!({ "channel": old.channel, "slug": "plan-it-1", "kind": "plan",
+                        "title": "Plan", "body": "Round once, at the end.", "hash": "h",
+                        "created_ms": 1, "updated_ms": 1 }),
+            ),
+        ] {
+            store
+                .write_change("n1", &old.channel, table, ChangeOp::Upsert, id, row)
+                .unwrap();
+        }
+        let brief = brief(&store, &old);
+        assert!(brief.contains("## The plan of its work item"), "{brief}");
+        assert!(brief.contains("Round once, at the end."), "{brief}");
     }
 
     #[tokio::test]

@@ -614,13 +614,7 @@ async fn work_start_executes_once_a_plan_exists_on_the_latest_sessions_branch() 
     assert!(ok, "{stderr}");
     assert_eq!(posted(&node)[0]["phase"], "plan");
 
-    let res = reqwest::Client::new()
-        .put(format!("{}/api/docs/personal/{slug}", node.url))
-        .json(&serde_json::json!({ "body": "# Plan\n\nDo it." }))
-        .send()
-        .await
-        .unwrap();
-    assert!(res.status().is_success(), "{}", res.text().await.unwrap());
+    support::rows::stored_document(store, "personal", &slug, "# Plan\n\nDo it.", false);
 
     let (ok, stdout, stderr) = work_start(&node, &dir, &[&id[..8]]).await;
     assert!(ok, "{stderr}");

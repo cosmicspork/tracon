@@ -36,7 +36,7 @@
   async function open(item: ShownWork) {
     if (!item.document_slug) return
     try {
-      const preview = await api.previewDoc(item.channel, item.document_slug)
+      const preview = await api.previewShown(item.channel, item.document_slug)
       opened[item.id] = preview.url
     } catch (cause) {
       failed[item.id] = cause instanceof Error ? cause.message : String(cause)
@@ -115,7 +115,7 @@
       {#if item.format === 'html' && !opened[item.id]}
         <button class="lnk" onclick={() => open(item)}>Open here</button>
       {/if}
-      <a href="/docs/{item.channel}/{item.document_slug}/preview">{item.format === 'html' ? 'Open full size' : 'Open the files'}</a>
+      <a href="/shown/{item.channel}/{item.document_slug}">{item.format === 'html' ? 'Open full size' : 'Open the files'}</a>
     </div>
     {#if failed[item.id]}
       <p class="crit">Could not load the isolated preview: {failed[item.id]}</p>

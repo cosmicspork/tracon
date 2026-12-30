@@ -333,7 +333,7 @@ fn handoff(
     published: &[(String, String)],
 ) -> String {
     let old = &ctx.old;
-    if let Some(plan) = plan {
+    if plan.is_some() {
         let what = match old.work_item_id.as_deref() {
             Some(item) => format!(
                 "work item {item} by the plan session {} wrote for it",
@@ -342,9 +342,9 @@ fn handoff(
             None => format!("the plan session {} wrote", old.id),
         };
         let why = format!(
-            "Carry out {what}. Your orientation carries the plan, and {} returns it whole. \
+            "Carry out {what}. Your orientation carries the plan, and `{}` returns it whole. \
              Commit the work in the worktree and call `submit_review` when it is ready.",
-            plan.read_with(),
+            crate::mcp::plan::READ,
         );
         let mut note = ctx.prompt(&why);
         note.push_str(&crate::session::carried_note(carried));

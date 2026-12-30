@@ -119,15 +119,12 @@ const KINDS: &[Kind] = &[
     },
     Kind {
         kind: "documents",
-        label: "Documents",
+        label: "Shown work and stored documents",
         unit: "document",
         tables: &["document", "document_bundle_file", "document_bundle_chunk"],
         dirs: &[],
-        delete: Some(Delete {
-            path: "/docs",
-            label: "Documents, one at a time",
-        }),
-        propagation: "Deletes replicate to the channel's nodes and the hub.",
+        delete: None,
+        propagation: "Kept, read-only: the pages `show_work` stores, and the documents an older release wrote, which `tracon doc export` writes out as files.",
     },
     Kind {
         kind: "memories",
@@ -161,7 +158,7 @@ const KINDS: &[Kind] = &[
         tables: &["embedding"],
         dirs: &[],
         delete: None,
-        propagation: "Rebuilt from documents and memories. Not replicated.",
+        propagation: "Rebuilt from memories. Not replicated.",
     },
     Kind {
         kind: "workspaces",
@@ -393,7 +390,6 @@ mod tests {
         for holding in &inventory.holdings {
             let deletable = holding.delete.is_some();
             let named = [
-                "documents",
                 "memories",
                 "work",
                 "workspaces",
@@ -405,5 +401,14 @@ mod tests {
             assert_eq!(deletable, named, "{}", holding.kind);
             assert!(!holding.propagation.is_empty());
         }
+        // The node keeps no documents of its own now: what an older release
+        // stored is read-only, and says how to take it away.
+        let documents = &inventory.holdings[3];
+        assert!(
+            documents.propagation.contains("tracon doc export"),
+            "{}",
+            documents.propagation
+        );
+        assert!(!inventory.holdings[6].propagation.contains("documents"));
     }
 }

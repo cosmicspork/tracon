@@ -8,9 +8,9 @@ with who made it and which keys it changed, and pushed to your subscribed device
 ("node.toml changed: ... by ...").
 
 Keys that name a program the node runs (`[runtime.podman] podman`, `gh`, `glab`, `git`, the
-builder's `buildctl`) or a file or directory it reads, sends on or writes
+builder's `buildctl`) or a file or directory it reads or sends on
 (`embed.api_key_file`, the builder's certificate, registry and token paths,
-`docs.export_dir`, `worktree_root`, `repo_roots`,
+`worktree_root`, `repo_roots`,
 `state_mount`) are held to a path guard, so neither an agent nor a stolen session can
 point one at something an agent wrote or at a secret. In short:
 
@@ -19,21 +19,18 @@ point one at something an agent wrote or at a secret. In short:
   package manager's prefix (Homebrew, `~/.local/bin`, `~/.cargo/bin`), where your own
   user may;
 - a secret file lives in `~/.config/tracon/secrets/` (on macOS, `secrets/` beside
-  `node.toml`) or `/etc/tracon/`;
-- documents export into the node's own export area (`~/.local/share/tracon/exports` on
-  Linux), or into a directory you marked by creating a `.tracon-export` file in it,
-  which must be outside anywhere an agent can write.
+  `node.toml`) or `/etc/tracon/`.
 
 An edit that breaks a rule is refused with the reason. A file that already breaks one
-still starts, with a warning naming the key; the node refuses to run such a program or
-write such a directory until it is fixed, and still reads a key file you placed outside
+still starts, with a warning naming the key; the node refuses to run such a program
+until it is fixed, and still reads a key file you placed outside
 the secrets directory, until you move it. The rules in full are in
 `docs/ARCHITECTURE.md` ("The path guard").
 
 Some keys apply to the running node at once: `[[repo]]`, the `[session]` defaults (budget,
 timeouts, default channel, claim grace, suspend-after), `[publish]`, `[github] dispatch`,
 `[supervision]`, `[review]`, `[notify] contact`, `[memory] promote_at`, provider prices,
-`[sandbox] approved_images`, `[sandbox] build` and `egress` and the `[docs]` export keys,
+`[sandbox] approved_images`, `[sandbox] build` and `egress`,
 from the next session, turn,
 check or push. The rest wait for a restart, and every screen of the interface says which
 until then ("node.toml changed: restart to apply ..."), with one **Restart**. The same
@@ -811,23 +808,9 @@ check_submissions = false           # true: run the required checks behind each 
 # subjects = []                     # empty: any sub it signs; else only these
 # max_ttl_secs = 300                # exp - iat may not be more; at most 3600
 
-[docs]
-# export_dir = "~/notes"            # Markdown only: <slug>.md, archived ones under archive/;
-                                    # the node's export area, or a directory holding a
-                                    # .tracon-export file you created (the path guard)
-export_channel = ""                 # empty: [session] default_channel
-export_every_secs = 1800            # at startup, then this often (at least 60)
-preview_listen = "127.0.0.1:7422"   # isolated HTML capability origin
-# preview_url = "https://preview.example.com" # public origin when a reverse proxy terminates TLS
-
-# Document kinds: a slug's prefix files it (`runbook-deploy` is a runbook). Written
-# out, the list replaces the default one whole: guide, ref, architecture, proposal,
-# and the working notes repo, note, meeting and inbox.
-# [[docs.kind]]
-# prefix = "runbook"                # lowercase letters and digits
-# label = "Runbook"                 # what the Documents screen calls it
-# description = "how to run something here"   # what doc_write tells an agent it is for
-# working_note = false              # true: the shipped policy writes it unasked
+[preview]
+listen = "127.0.0.1:7422"           # the pages of shown work, on an origin of their own
+# url = "https://preview.example.com" # public origin when a reverse proxy terminates TLS
 
 # [gc]                              # tracon gc --apply on a timer; off unless every_secs is set
 # every_secs = 86400                # 0 or unset: off; less than 3600 is 3600
@@ -1031,7 +1014,7 @@ machine's runtime. Neither touches a file that already declares one.
 
 For `[embed]`, a local `llama-server --embedding -m <model>.gguf` is enough; BGE-M3
 and Qwen3-Embedding-0.6B (which wants `pooling = last`) are the models it was built
-against. Without an endpoint, search is text-only and the Documents screen says so.
+against. Without an endpoint, search is text-only.
 `context_tokens` caps every chunk at 7/8 of that many bytes (a tokenizer makes no
 more tokens than bytes), so a paragraph too long for the cap is split at line ends,
 and a line too long for it is cut, rather than refused by the server on every sweep.
@@ -1054,8 +1037,7 @@ by the channel's members, and each node resolves the provider against its own
 A change applies without a restart and embeds that channel again, and no other. A save
 asks the model for one short embedding first and shows the error if it fails, but stands:
 another node may be the one that reaches it. The vectors' length is read from what the
-model answers. If that length changes, the channel is embedded again. `recall` and
-`doc_search` add `text_only: true` to a result when the channel has a model that could not
+model answers. If that length changes, the channel is embedded again. `recall` adds `text_only: true` to a result when the channel has a model that could not
 be reached, whether its own or `[embed]`'s.
 
 A model's `min_similarity` and `embed_context_tokens` go on its `[[providers.<name>.models]]`
@@ -1105,60 +1087,31 @@ scraper alone, for example:
         port: 7425
 ```
 
-HTML bundle previews are served from `preview_listen`, never the operator
-origin, and embedded with `sandbox="allow-scripts"`. Set `preview_url` when a
+The pages `show_work` stores are served from `[preview] listen`, never the operator
+origin, and embedded with `sandbox="allow-scripts"`. Set `[preview] url` when a
 reverse proxy exposes that listener; it must be an HTTP(S) origin distinct from
 the operator origin. Preview capabilities expire after an hour idle and are
-invalidated when their document is replaced or deleted. The preview policy
+invalidated when their page is replaced or deleted. The preview policy
 permits inline and bundle-local scripts, styles, images, and media, but denies
 network connections, forms, nested frames, workers, and plugins. Fonts that
 must work in the opaque-origin sandbox should be embedded as `data:` URLs.
 
-In Documents, import an HTML file or folder, replace it, open a full-window
-preview, or download the original file or ZIP bundle. Imports allow up to 256
-files, 20 MiB total, and 16 MiB per file. A folder needs a root `index.html` or
-one unambiguous HTML entry; browsers without folder selection can import a
-single file. External fonts, CDNs, and live API connections are intentionally
-blocked, not fetched automatically. HTTPS operator access needs a distinct HTTPS
-preview origin configured with `preview_url`.
+External fonts, CDNs, and live API connections are intentionally blocked, not
+fetched automatically. HTTPS operator access needs a distinct HTTPS preview
+origin configured with `url`.
 
-A document's kind is its slug's prefix, read against `[[docs.kind]]` whenever the
-document is listed, searched or exported, not taken from what it was filed as when
-written. So a kind added, renamed or removed applies at once to every document
-already there, with no step to reclassify them: a removed kind's documents show as
-`other`, and the export leaves their files alone, as it does any file without a
-kind's prefix. The reverse holds too: adding a kind puts the `<prefix>-*.md` files
-already in the export directory under the export's management, so a file there that
-is not a document is deleted at the next export. Two kinds are the node's own and cannot be configured: `shown` (what
-`show_work` wrote) and `plan`.
-An entry that names one of them, `other`, or a prefix already listed, is refused.
-`doc_write` and `doc_search` offer agents the list as it is, and the Documents screen
-groups and filters by it (`GET /api/docs/kinds`).
+These two keys were `[docs] preview_listen` and `preview_url`; the old names are still
+read, with a line in the log, and lose to the new ones where both are set. The rest of
+`[docs]` (`export_dir`, `export_channel`, `export_every_secs`) and `[[docs.kind]]`
+configured the documents the node used to keep: they are ignored, with a line in the log
+naming each. `tracon doc export <dir>` writes out the documents an older release stored,
+Markdown and HTML.
 
-CLI import and export are Markdown-only. Agents manage documents of either
-format: `doc_write` takes `format` (`markdown`, the default, or `html`), and
-writing the other format converts the document in place, keeping its id,
-archived and pinned state. HTML from `doc_write`, `PUT /api/docs/{ch}/{slug}`
-with `"format": "html"`, or `tracon doc put --format html` is one page, stored
-through the same writer, path checks and limits as an import and served only
-from the preview origin; replacing a multi-file bundle drops its other files,
-and the approval's title says how many. Markdown over an HTML document retires
-its bundle. `doc_edit` changes a Markdown document by exact-match replacements
-(`edits`, 1 to 64 `{old_str, new_str}`, applied in order, all or none, each
-`old_str` matching exactly once), so a one-line change does not resend the whole
-body; it requires `if_hash`, refuses HTML (use `doc_write`), is approved as
-`doc_write` is, and its approval shows the diff the edits make. `doc_delete` removes
-a document of either format with its bundle, is always asked, and refuses shown
-work. `doc_archive` (`{slug, archived, if_hash?}`) archives a document, or restores
-it with `archived: false`, by the same flag-only path as `PUT /api/docs/{ch}/{slug}`
-with `archived` and no body (and `tracon doc archive|unarchive <slug>`): body, hash
-and bundle are unchanged. It is always asked, even for a working note, its card
-names the slug, the action (archive or restore) and the document's title, and it
-refuses shown work. All four take `if_hash` from `doc_read`, across a change of
-format; a held call without one is pinned to the version it was asked about. A
-reserved slug, an unknown format, an HTML body over the per-file limit, a
-`doc_archive` without a boolean `archived`, or a `doc_edit` that does not apply is
-refused before the call is held.
+The node no longer has document tools, a Documents screen or `/api/docs` writes. Where
+documents are kept by a service registered as an `[[mcp_server]]`, such as share, agents
+use that server's own tools, and its entry's `allow` and `ask` decide which run unasked.
+Shown work (`show_work`) is still stored by the node and served only from the preview
+origin.
 
 ## Where a setting applies
 
@@ -1194,7 +1147,7 @@ The tables of `node.toml`, each node scope:
 | `[mesh]` | node | the home address, listeners and timers |
 | `[memory]`, `[supervision]`, `[work]`, `[[work.priority]]`, `[review]` | node | |
 | `[notify]`, `[auth]`, `[external]`, `[remote]`, `[[remote.gateway]]` | node | |
-| `[docs]`, `[[docs.kind]]`, `[embed]` | node | |
+| `[preview]`, `[embed]` | node | |
 | `[spend]`, `[search]`, `[gc]`, `[metrics]` | node | |
 
 Kept elsewhere, at channel or mesh scope:
@@ -1249,32 +1202,28 @@ exactly and can narrow it by argument, with `*` as the only wildcard:
 
 ```toml
 [[rule]]
-id = "unattended-notes"
+id = "comment-on-my-issues"
 verdict = "allow"
-reason = "Keeping working notes current changes nothing the operator has not agreed to."
+reason = "A comment on one of this project's issues is easy to see and to remove."
 kinds = ["tool"]
-matches = ["doc_write"]
-args = { slug = ["note-*", "repo-*", "meeting-*", "inbox-*"] }
+matches = ["issue_comment"]
+args = { project = ["acme/*"] }
 ```
 
-The shipped bundle's `unattended-notes` rule names no slugs. It says
-`args = { slug_working_note = true }` instead, which matches a `doc_write` or `doc_edit` whose slug
-is of a kind `[[docs.kind]]` marks `working_note = true`, so which documents are
-working notes is said once, beside the kinds. The trade-off is deliberate: part of
-what runs unattended is now decided by `node.toml`, which is not signed. An edit of
-`node.toml` is already an administrative act, gated by a passkey, so this asks no
-more trust of it than its other keys do. A bundle of your own that keeps slug globs
-is matched exactly as before.
+A bundle of an older release may carry `args = { slug_working_note = true }`, which
+matched a write of one of the node's own working notes. It still loads, and matches
+nothing now that the node keeps no documents, so what it allowed is asked.
 
-The shipped `configured-server-reads` rule names no tool either. It says
+The shipped `configured-server-reads` rule names no tool. It says
 `args = { server_read_hint = true }`, which matches a call to a tool of an
 `[[mcp_server]]` when the server's entry sets `trust_read_hints = true` and the server's
 latest `tools/list` marks the tool read-only (`annotations.readOnlyHint` is exactly
 `true`). The entry's `deny` and `ask` win over it, and a signed deny over everything. The
 node lists a server again when its listing is five minutes old, before it decides a
 call; a listing that is older, or that the server failed to replace, marks nothing, so
-the call is asked. The trade-off is the same one, and one more: `node.toml` says which
-servers are trusted, and a trusted server says which of its tools are reads, so a server
+the call is asked. The trade-off is deliberate: part of what runs unattended is decided by `node.toml`,
+which is not signed, and an edit of it is already an administrative act, gated by a
+passkey. `node.toml` says which servers are trusted, and a trusted server says which of its tools are reads, so a server
 that marks a write as a read has it run unasked. Settings → Nodes › MCP servers names
 the tools that run only because of the mark. Only `true` means anything, and a node
 older than the key, or a bundle without the rule, asks.

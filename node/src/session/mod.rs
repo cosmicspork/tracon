@@ -848,9 +848,9 @@ fn kickoff(
         Phase::Execute => {
             let item = item?;
             let plan = match plan {
-                Some(plan) => format!(
-                    "Follow its plan: your orientation carries it, and {} returns it whole.",
-                    plan.read_with()
+                Some(_) => format!(
+                    "Follow its plan: your orientation carries it, and `{}` returns it whole.",
+                    crate::mcp::plan::READ
                 ),
                 None => "It is described in your orientation.".to_string(),
             };

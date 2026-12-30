@@ -1,4 +1,4 @@
-//! Memory as the node owns it: `recall` reads across memories and documents,
+//! Memory as the node owns it: `recall` searches it,
 //! `retain` writes what the agent learned. Directives are human-only; a
 //! lesson, or a fact the agent is not sure of, enters as `proposed` and waits
 //! for the nightly batch rather than becoming context on its own. So does a
@@ -107,14 +107,13 @@ pub fn definitions() -> Vec<Value> {
         json!({
             "name": RECALL,
             "description": "Search what is known: the operator's directives first, then facts about \
-                            this project, promoted lessons, and documents (returned as slug + snippet; \
-                            call doc_read for the whole thing). Scope narrows to this session, its \
+                            this project, and promoted lessons. Scope narrows to this session, its \
                             project, the client, and the channel. Episodes only when asked for.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "query": { "type": "string" },
-                    "kinds": { "type": "array", "items": { "type": "string", "enum": ["directive", "fact", "lesson", "episode", "document"] } },
+                    "kinds": { "type": "array", "items": { "type": "string", "enum": ["directive", "fact", "lesson", "episode"] } },
                     "limit": { "type": "integer", "default": 8 },
                     "worktree": { "type": "string", "description": WORKTREE },
                 },

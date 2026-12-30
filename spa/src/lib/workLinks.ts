@@ -73,7 +73,7 @@ export function workLinks(l: WorkLinks, here: { itemId?: string | null; sessionI
       links: [
         session
           ? { text: 'Plan', href: `/sessions/${session}`, title: `written by ${nameOf('session', session)}`, here: session === here.sessionId }
-          : { text: 'Plan', href: `/docs/${l.channel}/${slug}`, title: slug },
+          : { text: slug ?? 'Plan', href: null, title: 'the document an older release wrote the plan as' },
       ],
     })
   }

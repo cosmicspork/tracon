@@ -264,8 +264,9 @@ the boundary, the gateway, policy, and the record — the audit trail, the budge
 and the check evidence for anything done outside — and none of it can be
 back-filled afterwards. It is a recovery route, deliberately not a second
 supported managed harness. The node's own state recovers from `node-identity.seed`
-and `node.db`; the corpus exports as plain Markdown and re-imports by filename;
-vectors are derived and rebuild with `tracon doc reindex`; and a session package
+and `node.db`; documents an older release stored export as
+plain files with `tracon doc export`; vectors are derived and rebuild with
+`tracon memory reindex`; and a session package
 reads offline with `tracon session show`, and the whole node exports as one signed
 JSONL file ([data contract v1](docs/reference/data-contract.md)) that `tracon data show`
 reads the same way. [docs/RECOVERY.md](docs/RECOVERY.md) has

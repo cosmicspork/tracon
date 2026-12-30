@@ -980,10 +980,10 @@ mod tests {
         );
         assert_eq!(edit.kind.as_deref(), Some("write"));
         // A node tool keeps the spelling the supervisor recognises.
-        let (action, resource, command) = permission_target("mcp__tracon__doc_read", &json!({}));
+        let (action, resource, command) = permission_target("mcp__tracon__work_show", &json!({}));
         assert_eq!(
             (action.as_str(), resource, command),
-            ("mcp__tracon__doc_read", None, None)
+            ("mcp__tracon__work_show", None, None)
         );
         // An unnamed or unknown tool has no kind, so no allow rule matches it.
         let unknown =

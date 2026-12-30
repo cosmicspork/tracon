@@ -1327,12 +1327,12 @@
   {:else if expanded === 'docs' && evidence?.demonstrations.length}
     <div class="expand demonstrations" aria-label="Curated demonstrations">
       {#each evidence.demonstrations as demo (demo.id)}
-        <a href={`/docs/${demo.channel}/${demo.document_slug}`}>{demo.label}</a>
+        <span title={demo.document_slug}>{demo.label}</span>
         {#if demo.stale}
           <span class="chip warn" title="the document has changed since this was attached">stale</span>
         {/if}
       {/each}
-      <small>Linked context documents.</small>
+      <small>Context documents attached by an older release; the node no longer keeps documents.</small>
     </div>
   {/if}
 
@@ -2219,7 +2219,7 @@
     flex-wrap: wrap;
     font-size: 12.5px;
   }
-  .demonstrations a {
+  .demonstrations > span:not(.chip) {
     font: 12px var(--mono);
   }
   .checks {

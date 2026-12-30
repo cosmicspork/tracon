@@ -25,7 +25,6 @@
 
   let candidateId = $state('')
   let destination = $state('')
-  let documentSlugs = $state('')
   let memoryIds = $state('')
   let note = $state('')
   // A move takes the candidate's session over: the receiver's session holds
@@ -82,7 +81,6 @@
         execute_on: forkPlace.runtime || undefined,
         branch: forkBranch.trim(),
         note,
-        documents: ids(documentSlugs),
         memories: ids(memoryIds),
         model: forkModel.trim() || undefined,
         budget_tokens: budget,
@@ -135,7 +133,7 @@
     try {
       const response = await api.exportTransfer({
         candidate_id: candidateId.trim(),
-        context: { documents: ids(documentSlugs), memories: ids(memoryIds), note },
+        context: { memories: ids(memoryIds), note },
         destination_node: destination || undefined,
         // A selected node means direct sealed mesh delivery, in pieces when the
         // package is larger than one frame. The server refuses an unavailable
@@ -223,11 +221,6 @@
     </label>
   {/if}
   <label>
-    <span>Included document slugs</span>
-    <small>Comma separated; Markdown only.</small>
-    <input class="input" bind:value={documentSlugs} placeholder="guide-release, ref-api" />
-  </label>
-  <label>
     <span>Included memory IDs</span>
     <small>Comma separated.</small>
     <input class="input" bind:value={memoryIds} placeholder="Memory IDs" />
@@ -278,11 +271,6 @@
   <label class="check">
     <input type="checkbox" bind:checked={moving} />
     <span>Move this work: the new session takes over its task, project and budget, and the candidate's session here closes once the receiver imports.</span>
-  </label>
-  <label>
-    <span>Included document slugs</span>
-    <small>Comma separated; Markdown only.</small>
-    <input class="input" bind:value={documentSlugs} placeholder="guide-release, ref-api" />
   </label>
   <label>
     <span>Included memory IDs</span>

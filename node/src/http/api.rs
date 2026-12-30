@@ -132,8 +132,7 @@ impl From<TransferError> for ApiError {
     fn from(error: TransferError) -> Self {
         let status = match &error {
             TransferError::CandidateNotFound => StatusCode::NOT_FOUND,
-            TransferError::DocumentNotFound(_)
-            | TransferError::MemoryNotFound(_)
+            TransferError::MemoryNotFound(_)
             | TransferError::UnsafePath(_)
             | TransferError::UnsafeFileMode(_)
             | TransferError::Invalid(_)
@@ -3638,7 +3637,7 @@ pub async fn get_approval(
         true => s.store().get_approval(&id)?.ok_or_else(missing)?,
         false => a,
     };
-    let shown = s.tools.presentation_for(&a.tool, args);
+    let shown = s.tools.presentation(&a.tool);
     // Prose in a plugin's format, rendered by its owner. The arguments stay
     // the source.
     let rendered = s.tools.approval_rendering(&a.channel, &shown, args).await;
@@ -3722,17 +3721,12 @@ pub async fn render_approval(
         .store()
         .get_approval(&id)?
         .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "no such approval".into()))?;
-    let args = serde_json::from_str::<Value>(&a.arguments).unwrap_or(Value::Null);
-    let format = s
-        .tools
-        .presentation_for(&a.tool, &args)
-        .plugin_format
-        .ok_or_else(|| {
-            ApiError(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "this approval's prose is not in a plugin's format".into(),
-            )
-        })?;
+    let format = s.tools.presentation(&a.tool).plugin_format.ok_or_else(|| {
+        ApiError(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "this approval's prose is not in a plugin's format".into(),
+        )
+    })?;
     let markdown = s
         .tools
         .convert(&a.channel, &format, "markdown", &body.text)
@@ -6754,27 +6748,25 @@ pub async fn batch_promotions(State(s): State<AppState>) -> ApiResult<Json<serde
     Ok(Json(json!({ "created": ids })))
 }
 
-// ---- corpus: documents, memories, recall ----
+// ---- corpus: stored documents, memories, recall ----
 
 #[derive(Deserialize, Default)]
 pub struct DocQuery {
     pub channel: Option<String>,
-    pub q: Option<String>,
-    pub kind: Option<String>,
-    /// Include archived documents in the list. Search leaves them out.
+    /// Include archived documents in the list.
     #[serde(default)]
     pub archived: bool,
 }
 
-/// `POST /api/docs/reindex`: throw this node's vector index away and build it
-/// again from the corpus it holds.
+/// `POST /api/embed/reindex`: throw this node's vector index away and build it
+/// again from the memories it holds.
 ///
 /// Vectors are derived data — node-local, unreplicated, and reconstructible
-/// from the documents and memories alone — so this is the whole of their
+/// from the memories alone — so this is the whole of their
 /// backup story. It runs inline rather than in the background because the
 /// operator asking for it is waiting to hear whether the embedding endpoint
 /// answered.
-pub async fn reindex_docs(State(s): State<AppState>) -> ApiResult<Json<serde_json::Value>> {
+pub async fn reindex(State(s): State<AppState>) -> ApiResult<Json<serde_json::Value>> {
     let done = crate::embed::rebuild(&s.manager.embedder())
         .await
         .map_err(|error| ApiError(StatusCode::BAD_GATEWAY, error.to_string()))?;
@@ -6788,224 +6780,6 @@ pub async fn reindex_docs(State(s): State<AppState>) -> ApiResult<Json<serde_jso
             .map(|(model, dim)| json!({ "model": model, "dim": dim }))
             .collect::<Vec<_>>(),
     })))
-}
-
-/// `GET /api/docs?channel=&q=&kind=&archived=`: the list (no bodies), or
-/// search hits.
-pub async fn list_docs(
-    State(s): State<AppState>,
-    Query(q): Query<DocQuery>,
-) -> ApiResult<Json<serde_json::Value>> {
-    if let Some(text) = q.q.as_deref().filter(|t| !t.trim().is_empty()) {
-        let near = s
-            .manager
-            .embedder()
-            .neighbours(q.channel.as_deref(), text, 50)
-            .await;
-        let live = s.cfg.live();
-        let kind = q.kind.as_deref().map(|kind| crate::mcp::docs::KindFilter {
-            kinds: &live.docs.kind,
-            kind,
-        });
-        let hits = s
-            .store()
-            .doc_search_hybrid(q.channel.as_deref(), kind, text, 50, &near.hits)?;
-        return Ok(Json(json!({ "hits": hits, "text_only": near.degraded })));
-    }
-    let docs = s.store().doc_list(q.channel.as_deref())?;
-    let live = s.cfg.live();
-    let docs: Vec<_> = docs
-        .into_iter()
-        .map(|d| classified(&live.docs.kind, d))
-        .filter(|d| q.kind.as_deref().is_none_or(|k| k == d.kind))
-        .filter(|d| q.archived || d.archived == 0)
-        .collect();
-    Ok(Json(json!({ "docs": docs })))
-}
-
-/// `GET /api/docs/kinds`: every kind a document is filed under, configured
-/// and reserved, then `other`, in the order the Documents screen shows them.
-/// The one list the interface and the CLI classify and group by.
-pub async fn doc_kinds(State(s): State<AppState>) -> Json<serde_json::Value> {
-    Json(json!({ "kinds": crate::mcp::docs::kind_list(&s.cfg.live().docs.kind) }))
-}
-
-/// A document as it reads now: its kind from its slug and the configured
-/// kinds, not the one stored when it was written, so a kind renamed or
-/// removed applies to every document already there.
-fn classified(
-    kinds: &[crate::config::DocKind],
-    mut doc: crate::store::DocumentRow,
-) -> crate::store::DocumentRow {
-    doc.kind = crate::mcp::docs::kind_of(kinds, &doc.slug).to_string();
-    doc
-}
-
-pub async fn get_doc(
-    State(s): State<AppState>,
-    Path((channel, slug)): Path<(String, String)>,
-) -> ApiResult<Json<serde_json::Value>> {
-    let doc = s.store().doc_get(&channel, &slug)?.ok_or(ApiError(
-        StatusCode::NOT_FOUND,
-        format!("no document {slug} on {channel}"),
-    ))?;
-    let doc = classified(&s.cfg.live().docs.kind, doc);
-    let mut value = json!(doc);
-    if doc.format == "html" {
-        value["bundle_files"] = json!(s.store().html_bundle_metadata(&doc)?);
-    }
-    Ok(Json(value))
-}
-
-pub async fn preview_doc(
-    State(s): State<AppState>,
-    Path((channel, slug)): Path<(String, String)>,
-    headers: axum::http::HeaderMap,
-) -> Response {
-    let document = match s.store().doc_get(&channel, &slug) {
-        Ok(Some(document)) => document,
-        Ok(None) => {
-            return ApiError(
-                StatusCode::NOT_FOUND,
-                format!("no document {slug} on {channel}"),
-            )
-            .into_response();
-        }
-        Err(error) => return ApiError::from(error).into_response(),
-    };
-    if document.format != "html" {
-        return ApiError(StatusCode::CONFLICT, "document is not HTML".into()).into_response();
-    }
-    let forwarded_https = headers
-        .get("x-forwarded-proto")
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| value.eq_ignore_ascii_case("https"))
-        || headers
-            .get("forwarded")
-            .and_then(|value| value.to_str().ok())
-            .is_some_and(|value| {
-                value
-                    .split(';')
-                    .any(|part| part.trim().eq_ignore_ascii_case("proto=https"))
-            });
-    if forwarded_https && s.cfg.docs.preview_url.is_none() {
-        return ApiError(
-            StatusCode::CONFLICT,
-            "docs.preview_url must name a separate HTTPS preview origin when the operator UI uses HTTPS"
-                .into(),
-        )
-        .into_response();
-    }
-    let Some(entry_path) = document.entry_path.as_deref() else {
-        return ApiError(
-            StatusCode::CONFLICT,
-            "HTML document has no entry path".into(),
-        )
-        .into_response();
-    };
-    let (token, expires_ms) = s.manager.previews().mint(super::preview::PreviewBinding {
-        channel,
-        document_id: document.id,
-        document_hash: document.hash,
-    });
-    let mut url = match url::Url::parse(
-        &s.cfg
-            .docs
-            .preview_origin()
-            .expect("validated preview origin"),
-    ) {
-        Ok(url) => url,
-        Err(error) => {
-            return ApiError(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response();
-        }
-    };
-    {
-        let mut segments = url.path_segments_mut().expect("HTTP(S) origin");
-        segments.clear();
-        segments.push("p");
-        segments.push(&token);
-        for segment in entry_path.split('/') {
-            segments.push(segment);
-        }
-    }
-    Json(json!({ "url": url.as_str(), "expires_ms": expires_ms })).into_response()
-}
-
-pub async fn download_doc(
-    State(s): State<AppState>,
-    Path((channel, slug)): Path<(String, String)>,
-) -> Response {
-    use std::io::{Cursor, Write};
-
-    let document = match s.store().doc_get(&channel, &slug) {
-        Ok(Some(document)) => document,
-        Ok(None) => {
-            return ApiError(
-                StatusCode::NOT_FOUND,
-                format!("no document {slug} on {channel}"),
-            )
-            .into_response();
-        }
-        Err(error) => return ApiError::from(error).into_response(),
-    };
-    if document.format != "html" {
-        return ApiError(
-            StatusCode::CONFLICT,
-            "original downloads are available for HTML documents only".into(),
-        )
-        .into_response();
-    }
-    let files = match s.store().read_html_bundle(&document) {
-        Ok(files) => files,
-        Err(crate::store::HtmlReadError::Corrupt(error)) => {
-            return ApiError(StatusCode::CONFLICT, error).into_response();
-        }
-        Err(crate::store::HtmlReadError::Sqlite(error)) => {
-            return ApiError(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response();
-        }
-    };
-    let source_name = document.source_name.as_deref().unwrap_or("document");
-    let (bytes, media_type, filename) = if files.len() == 1 {
-        (
-            files.into_iter().next().expect("one file").bytes,
-            "application/octet-stream",
-            safe_download_name(source_name),
-        )
-    } else {
-        let mut output = Cursor::new(Vec::new());
-        let zip_result = (|| -> Result<(), zip::result::ZipError> {
-            let mut archive = zip::ZipWriter::new(&mut output);
-            let options = zip::write::SimpleFileOptions::default()
-                .compression_method(zip::CompressionMethod::Deflated)
-                .unix_permissions(0o644);
-            for file in files {
-                archive.start_file(file.path, options)?;
-                archive.write_all(&file.bytes)?;
-            }
-            archive.finish()?;
-            Ok(())
-        })();
-        if let Err(error) = zip_result {
-            return ApiError(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response();
-        }
-        let mut name = safe_download_name(source_name);
-        if !name.to_ascii_lowercase().ends_with(".zip") {
-            name.push_str(".zip");
-        }
-        (output.into_inner(), "application/zip", name)
-    };
-    Response::builder()
-        .status(StatusCode::OK)
-        .header(axum::http::header::CONTENT_TYPE, media_type)
-        .header(
-            axum::http::header::CONTENT_DISPOSITION,
-            format!("attachment; filename=\"{filename}\""),
-        )
-        .header("x-content-type-options", "nosniff")
-        .body(axum::body::Body::from(bytes))
-        .unwrap_or_else(|error| {
-            ApiError(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response()
-        })
 }
 
 fn safe_download_name(source_name: &str) -> String {
@@ -7026,408 +6800,118 @@ fn safe_download_name(source_name: &str) -> String {
     }
 }
 
-/// Import one exact HTML file or relative-path bundle under an explicit
-/// optimistic-concurrency precondition.
-pub async fn import_html(
+/// `GET /api/docs?channel=&archived=`: the documents this node still stores,
+/// for `tracon doc export`. They are read-only.
+pub async fn list_docs(
+    State(s): State<AppState>,
+    Query(q): Query<DocQuery>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let docs: Vec<_> = s
+        .store()
+        .doc_list(q.channel.as_deref())?
+        .into_iter()
+        .map(classified)
+        .filter(|d| q.archived || d.archived == 0)
+        .collect();
+    Ok(Json(json!({ "docs": docs })))
+}
+
+/// A document as it reads now: its kind from its slug, not the one stored
+/// when it was written.
+fn classified(mut doc: crate::store::DocumentRow) -> crate::store::DocumentRow {
+    doc.kind = crate::mcp::docs::kind_of(&doc.slug).to_string();
+    doc
+}
+
+/// `GET /api/docs/{channel}/{slug}`: one stored document whole. An HTML one's
+/// `body` is its entry page, and `bundle_files` names every file it has.
+pub async fn get_doc(
+    State(s): State<AppState>,
+    Path((channel, slug)): Path<(String, String)>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let doc = s.store().doc_get(&channel, &slug)?.ok_or(ApiError(
+        StatusCode::NOT_FOUND,
+        format!("no document {slug} on {channel}"),
+    ))?;
+    let doc = classified(doc);
+    let mut value = json!(doc);
+    if doc.format == "html" {
+        value["bundle_files"] = json!(s.store().html_bundle_metadata(&doc)?);
+    }
+    Ok(Json(value))
+}
+
+/// `POST /api/shown/{channel}/{slug}/preview`: a link to a shown page on the
+/// preview origin, `{url, expires_ms}`. Only what `show_work` stored has one.
+pub async fn preview_shown(
     State(s): State<AppState>,
     Path((channel, slug)): Path<(String, String)>,
     headers: axum::http::HeaderMap,
-    mut multipart: Multipart,
 ) -> Response {
-    use crate::corpus::html::{
-        HtmlBundleError, HtmlFile, MAX_BUNDLE_BYTES, MAX_FILES, MAX_FILE_BYTES,
-    };
-    use crate::store::HtmlWriteError;
-
-    if !crate::mcp::docs::valid_slug(&slug) {
-        return ApiError(
-            StatusCode::BAD_REQUEST,
-            format!("slug {slug:?} is not usable"),
-        )
-        .into_response();
-    }
-    let if_match = headers
-        .get("if-match")
-        .and_then(|value| value.to_str().ok())
-        .map(|value| value.trim_matches('"').to_string());
-    let create_only = headers
-        .get("if-none-match")
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| value.trim() == "*");
-    if if_match.is_some() == create_only {
-        return ApiError(
-            StatusCode::BAD_REQUEST,
-            "HTML import requires either If-None-Match: * or If-Match: <current hash>".into(),
-        )
-        .into_response();
-    }
-
-    let mut source_name = None;
-    let mut entry_path = None;
-    let mut files = Vec::new();
-    let mut total_bytes = 0usize;
-    let mut saw_file = false;
-    loop {
-        let field = match multipart.next_field().await {
-            Ok(Some(field)) => field,
-            Ok(None) => break,
-            Err(error) => {
-                return ApiError(StatusCode::BAD_REQUEST, error.to_string()).into_response();
-            }
-        };
-        let name = field.name().unwrap_or_default().to_string();
-        match name.as_str() {
-            "source_name" if !saw_file && source_name.is_none() => {
-                match multipart_text(field, 1024).await {
-                    Ok(value) => source_name = Some(value),
-                    Err(error) => return error.into_response(),
-                }
-            }
-            "entry_path" if !saw_file && source_name.is_some() && entry_path.is_none() => {
-                match multipart_text(field, 1024).await {
-                    Ok(value) => entry_path = Some(value),
-                    Err(error) => return error.into_response(),
-                }
-            }
-            "files" if source_name.is_some() && entry_path.is_some() => {
-                saw_file = true;
-                if files.len() == MAX_FILES {
-                    return ApiError(
-                        StatusCode::PAYLOAD_TOO_LARGE,
-                        HtmlBundleError::TooManyFiles.to_string(),
-                    )
-                    .into_response();
-                }
-                let Some(path) = field.file_name().map(str::to_string) else {
-                    return ApiError(
-                        StatusCode::BAD_REQUEST,
-                        "each files field requires a relative-path filename".into(),
-                    )
-                    .into_response();
-                };
-                let mut field = field;
-                let mut bytes = Vec::new();
-                loop {
-                    match field.chunk().await {
-                        Ok(Some(chunk)) => {
-                            if bytes.len() + chunk.len() > MAX_FILE_BYTES
-                                || total_bytes + chunk.len() > MAX_BUNDLE_BYTES
-                            {
-                                return ApiError(
-                                    StatusCode::PAYLOAD_TOO_LARGE,
-                                    "HTML bundle exceeds its size limit".into(),
-                                )
-                                .into_response();
-                            }
-                            total_bytes += chunk.len();
-                            bytes.extend_from_slice(&chunk);
-                        }
-                        Ok(None) => break,
-                        Err(error) => {
-                            return ApiError(StatusCode::BAD_REQUEST, error.to_string())
-                                .into_response();
-                        }
-                    }
-                }
-                files.push(HtmlFile { path, bytes });
-            }
-            _ => {
-                return ApiError(
-                    StatusCode::BAD_REQUEST,
-                    "multipart fields must be source_name, entry_path, then repeated files".into(),
-                )
-                .into_response();
-            }
-        }
-    }
-
-    let (Some(source_name), Some(entry_path)) = (source_name, entry_path) else {
-        return ApiError(
-            StatusCode::BAD_REQUEST,
-            "source_name and entry_path are required".into(),
-        )
-        .into_response();
-    };
-    match s.store().write_html_document_change(
-        &s.cfg.live().docs.kind,
-        &s.node_id,
-        &channel,
-        &slug,
-        &source_name,
-        &entry_path,
-        files,
-        if_match.as_deref(),
-        create_only,
-        None,
-        None,
-    ) {
-        Ok((doc, changes)) => {
-            for change in changes {
-                s.manager.bus().publish(crate::stream::Frame::Changes {
-                    channel: channel.clone(),
-                    changes: vec![change],
-                });
-            }
-            Json(json!(doc)).into_response()
-        }
-        Err(HtmlWriteError::Conflict { hash, body }) => (
-            StatusCode::PRECONDITION_FAILED,
-            Json(json!({
-                "error": { "message": "the document changed since it was read" },
-                "hash": hash,
-                "body": body,
-            })),
-        )
-            .into_response(),
-        Err(HtmlWriteError::Bundle(error)) => {
-            let status = match error {
-                HtmlBundleError::TooManyFiles
-                | HtmlBundleError::FileTooLarge(_)
-                | HtmlBundleError::BundleTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-                _ => StatusCode::BAD_REQUEST,
-            };
-            ApiError(status, error.to_string()).into_response()
-        }
-        Err(HtmlWriteError::InvalidSourceName) => {
-            ApiError(StatusCode::BAD_REQUEST, "source name is invalid".into()).into_response()
-        }
-        Err(HtmlWriteError::Sqlite(error)) => {
-            ApiError(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response()
-        }
-        Err(HtmlWriteError::Sync(error)) => {
-            ApiError(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response()
-        }
-    }
-}
-
-async fn multipart_text(
-    mut field: axum::extract::multipart::Field<'_>,
-    max_bytes: usize,
-) -> ApiResult<String> {
-    let mut bytes = Vec::new();
-    while let Some(chunk) = field
-        .chunk()
-        .await
-        .map_err(|error| ApiError(StatusCode::BAD_REQUEST, error.to_string()))?
-    {
-        if bytes.len() + chunk.len() > max_bytes {
-            return Err(ApiError(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "multipart text field is too large".into(),
-            ));
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    String::from_utf8(bytes).map_err(|_| {
-        ApiError(
-            StatusCode::BAD_REQUEST,
-            "multipart text must be UTF-8".into(),
-        )
-    })
-}
-
-#[derive(Deserialize)]
-pub struct PutDoc {
-    #[serde(default)]
-    pub body: Option<String>,
-    /// Archive or restore it with this write; absent keeps it as it was.
-    #[serde(default)]
-    pub archived: Option<bool>,
-    /// Pin or unpin it with this write; absent keeps it as it was.
-    #[serde(default)]
-    pub pinned: Option<bool>,
-    /// `markdown` (when absent) or `html`: what `body` is. Writing the other
-    /// format converts the document in place; HTML is a single-file bundle.
-    #[serde(default)]
-    pub format: Option<String>,
-}
-
-/// `PUT /api/docs/{channel}/{slug}` with `If-Match: <hash>` to refuse
-/// overwriting an edit not yet seen; a conflict returns 412 with the current
-/// hash and body, the editor contract the corpus inherited. A body is written
-/// in `format`, converting the document when it was the other one. A
-/// document's archived or pinned flag can also change without one, in either
-/// format, leaving its body and hash as they were (`tracon doc archive`, and
-/// the store path `doc_archive` takes).
-pub async fn put_doc(
-    State(s): State<AppState>,
-    Path((channel, slug)): Path<(String, String)>,
-    headers: axum::http::HeaderMap,
-    Json(body): Json<PutDoc>,
-) -> axum::response::Response {
-    use axum::response::IntoResponse;
-    let if_match = headers
-        .get("if-match")
-        .and_then(|v| v.to_str().ok())
-        .map(|v| v.trim_matches('"').to_string());
-    let create_only = headers
-        .get("if-none-match")
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.trim() == "*");
-    if if_match.is_some() && create_only {
-        return ApiError(
-            StatusCode::BAD_REQUEST,
-            "if-match and if-none-match cannot be combined".into(),
-        )
-        .into_response();
-    }
-    let existing = match s.store().doc_get(&channel, &slug) {
-        Ok(document) => document,
-        Err(error) => return ApiError::from(error).into_response(),
-    };
-    if let (None, Some(document)) = (body.body.as_deref(), existing) {
-        if body.archived.is_none() && body.pinned.is_none() {
-            return ApiError(
-                StatusCode::BAD_REQUEST,
-                "body, archived or pinned is required".into(),
-            )
-            .into_response();
-        }
-        if create_only {
-            return document_conflict_response(document.hash, document.body);
-        }
-        let mut last_row = None;
-        let mut changes = Vec::new();
-        if let Some(archived) = body.archived {
-            match s.store().set_document_archived_change(
-                &s.node_id,
-                &channel,
-                &slug,
-                archived,
-                if_match.as_deref(),
-            ) {
-                Ok(crate::store::DocumentWrite::Written { row, changes: made }) => {
-                    last_row = Some(*row);
-                    changes.extend(made);
-                }
-                Ok(crate::store::DocumentWrite::Conflict { hash, body }) => {
-                    return document_conflict_response(hash, body);
-                }
-                Err(error) => return ApiError::from(error).into_response(),
-            }
-        }
-        if let Some(pinned) = body.pinned {
-            match s.store().set_document_pinned_change(
-                &s.node_id,
-                &channel,
-                &slug,
-                pinned,
-                if_match.as_deref(),
-            ) {
-                Ok(crate::store::DocumentWrite::Written { row, changes: made }) => {
-                    last_row = Some(*row);
-                    changes.extend(made);
-                }
-                Ok(crate::store::DocumentWrite::Conflict { hash, body }) => {
-                    return document_conflict_response(hash, body);
-                }
-                Err(error) => return ApiError::from(error).into_response(),
-            }
-        }
-        let row = last_row.expect("archived or pinned checked above");
-        s.manager
-            .bus()
-            .publish(crate::stream::Frame::Changes { channel, changes });
-        return Json(json!(row)).into_response();
-    }
-    let Some(text) = body.body.as_deref() else {
-        if body.archived.is_some() || body.pinned.is_some() {
+    let shown = crate::mcp::docs::kind_of(&slug) == crate::mcp::docs::SHOWN;
+    let document = match s.store().doc_get(&channel, &slug) {
+        Ok(Some(document)) if shown => document,
+        Ok(_) => {
             return ApiError(
                 StatusCode::NOT_FOUND,
-                format!("no document {slug} on channel {channel}"),
+                format!("no shown work {slug} on {channel}"),
             )
             .into_response();
         }
+        Err(error) => return ApiError::from(error).into_response(),
+    };
+    if document.format != "html" {
+        return ApiError(StatusCode::CONFLICT, "shown work is not HTML".into()).into_response();
+    }
+    let forwarded_https = headers
+        .get("x-forwarded-proto")
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.eq_ignore_ascii_case("https"))
+        || headers
+            .get("forwarded")
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| {
+                value
+                    .split(';')
+                    .any(|part| part.trim().eq_ignore_ascii_case("proto=https"))
+            });
+    if forwarded_https && s.cfg.preview.url.is_none() {
         return ApiError(
-            StatusCode::BAD_REQUEST,
-            "body is required for a new document".into(),
+            StatusCode::CONFLICT,
+            "preview.url must name a separate HTTPS preview origin when the operator UI uses HTTPS"
+                .into(),
+        )
+        .into_response();
+    }
+    let Some(entry_path) = document.entry_path.as_deref() else {
+        return ApiError(
+            StatusCode::CONFLICT,
+            "HTML document has no entry path".into(),
         )
         .into_response();
     };
-    use crate::corpus::html::HtmlBundleError;
-    use crate::mcp::docs::{Format, WriteError};
-    let format = match Format::parse(body.format.as_deref()) {
-        Ok(format) => format,
-        Err(error) => return ApiError(StatusCode::BAD_REQUEST, error.to_string()).into_response(),
+    let (token, expires_ms) = s.manager.previews().mint(super::preview::PreviewBinding {
+        channel,
+        document_id: document.id,
+        document_hash: document.hash,
+    });
+    let mut url = match url::Url::parse(&s.cfg.preview.origin().expect("validated preview origin"))
+    {
+        Ok(url) => url,
+        Err(error) => {
+            return ApiError(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response();
+        }
     };
-    match crate::mcp::docs::write_document_as(
-        s.store(),
-        s.manager.bus(),
-        &s.cfg.live().docs.kind,
-        &s.node_id,
-        &channel,
-        &slug,
-        format,
-        text,
-        if_match.as_deref(),
-        create_only,
-        body.archived,
-        body.pinned,
-    ) {
-        Ok(doc) => Json(json!(doc)).into_response(),
-        Err(WriteError::Conflict { hash, body }) => document_conflict_response(hash, body),
-        Err(WriteError::Slug(m)) => {
-            ApiError(StatusCode::BAD_REQUEST, format!("slug {m:?} is not usable")).into_response()
+    {
+        let mut segments = url.path_segments_mut().expect("HTTP(S) origin");
+        segments.clear();
+        segments.push("p");
+        segments.push(&token);
+        for segment in entry_path.split('/') {
+            segments.push(segment);
         }
-        Err(error @ WriteError::Format(_)) => {
-            ApiError(StatusCode::BAD_REQUEST, error.to_string()).into_response()
-        }
-        Err(WriteError::Html(error)) => {
-            let status = match error {
-                HtmlBundleError::TooManyFiles
-                | HtmlBundleError::FileTooLarge(_)
-                | HtmlBundleError::BundleTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-                _ => StatusCode::BAD_REQUEST,
-            };
-            ApiError(status, error.to_string()).into_response()
-        }
-        Err(WriteError::Store(e)) => ApiError::from(e).into_response(),
     }
-}
-
-fn document_conflict_response(hash: String, body: String) -> Response {
-    (
-        StatusCode::PRECONDITION_FAILED,
-        Json(json!({
-            "error": { "message": "the document changed since it was read" },
-            "hash": hash,
-            "body": body,
-        })),
-    )
-        .into_response()
-}
-
-/// `DELETE /api/docs/{channel}/{slug}`, with `If-Match: <hash>` to refuse
-/// removing an edit not yet seen.
-pub async fn delete_doc(
-    State(s): State<AppState>,
-    Path((channel, slug)): Path<(String, String)>,
-    headers: axum::http::HeaderMap,
-) -> Response {
-    let if_match = headers
-        .get("if-match")
-        .and_then(|v| v.to_str().ok())
-        .map(|v| v.trim_matches('"').to_string());
-    match crate::mcp::docs::delete_document(
-        s.store(),
-        s.manager.bus(),
-        &s.node_id,
-        &channel,
-        &slug,
-        if_match.as_deref(),
-    ) {
-        Ok(true) => Json(json!({ "ok": true })).into_response(),
-        Ok(false) => ApiError(
-            StatusCode::NOT_FOUND,
-            format!("no document {slug} on {channel}"),
-        )
-        .into_response(),
-        Err(crate::mcp::docs::WriteError::Conflict { hash, body }) => {
-            document_conflict_response(hash, body)
-        }
-        Err(crate::mcp::docs::WriteError::Store(e)) => ApiError::from(e).into_response(),
-        Err(error) => ApiError(StatusCode::BAD_REQUEST, error.to_string()).into_response(),
-    }
+    Json(json!({ "url": url.as_str(), "expires_ms": expires_ms })).into_response()
 }
 
 // ---- work ledger ----

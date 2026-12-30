@@ -152,27 +152,7 @@ function itemApi(it, o = {}) {
     // What the task is linked to, from the work the state describes.
     [`${path}/links`]: linksOf(o.continuation ?? (it === planned ? plannedContinuation : continuation(it)), it.state),
     '/api/sessions': sessionsWithRun,
-    // The plan document an item links, by its slug.
-    'GET /api/docs/personal/*': (req) => planDoc(req.path.split('/').pop()),
     ...(o.api ?? {}),
-  }
-}
-
-function planDoc(slug) {
-  return {
-    id: `doc-${slug}`,
-    channel: 'personal',
-    slug,
-    kind: 'plan',
-    title: `Plan: ${slug.replace(/^plan-/, '').replace(/-/g, ' ')}`,
-    body: '# Plan\n\n1. Read the current path.\n2. Change it behind a test.\n3. Verify with the suite.\n',
-    hash: 'a7'.repeat(32),
-    format: 'markdown',
-    hlc_ms: -26 * H,
-    deleted: 0,
-    archived: 0,
-    created_ms: -26 * H,
-    updated_ms: -26 * H,
   }
 }
 
@@ -565,7 +545,7 @@ const states = [
     route: `/tasks/${ID.limits}`,
     title: 'Planned item',
     since: '#385',
-    note: 'exactly Plan again, Execute (primary, from the plan session\'s workspace), Close and Delete; no Ends row. Links row: Plan doc, the plan session, branch',
+    note: 'exactly Plan again, Execute (primary, from the plan session\'s workspace), Close and Delete; no Ends row. Links row: Plan, the plan session, branch',
     api: itemApi(planned, {
       sessions: [planSession],
       continuation: continuation(planned, {
@@ -753,7 +733,7 @@ const states = [
     route: `/tasks/${ID.cookies}`,
     title: 'Closed by its session, published',
     since: '#385',
-    note: 'green head, Closed by session line; links row with Plan doc (no Task link on its own page), three Sessions, Review published, "PR #212 merged" and the branch; Reopen only',
+    note: 'green head, Closed by session line; links row with Plan (no Task link on its own page), three Sessions, Review published, "PR #212 merged" and the branch; Reopen only',
     api: (() => {
       const it = ledger.find((i) => i.id === ID.cookies)
       return itemApi(it, {

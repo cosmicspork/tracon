@@ -45,17 +45,6 @@ impl From<SessionPlanRow> for Plan {
     }
 }
 
-impl Plan {
-    /// How an execute session reads the whole of it: `plan_read`, or
-    /// `doc_read` for a document.
-    pub fn read_with(&self) -> String {
-        match &self.slug {
-            Some(slug) => format!("`doc_read` for `{slug}`"),
-            None => format!("`{}`", crate::mcp::plan::READ),
-        }
-    }
-}
-
 /// The plan of the item: the latest a session of it wrote, or an older
 /// release's document.
 pub fn of_item(store: &Store, item: &WorkItem) -> Result<Option<Plan>> {

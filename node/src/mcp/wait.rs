@@ -407,7 +407,7 @@ mod tests {
             "pr_status",
             "run_status",
             "service_status",
-            "doc_read",
+            "recall",
             "check_run",
             "check_run_cancel",
         ] {
