@@ -2146,6 +2146,7 @@ mod tests {
                 command: request.command.as_deref(),
                 arguments: None,
                 doc_kinds: None,
+                server_read_hint: false,
             });
             assert_eq!(decision.verdict, crate::policy::Verdict::Allow);
             assert_eq!(decision.rule_id.as_deref(), Some("reads-and-thoughts"));

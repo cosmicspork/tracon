@@ -42,6 +42,10 @@ struct Fake {
     answers: parking_lot::Mutex<Vec<Value>>,
     /// The headers of every request, in order.
     headers: parking_lot::Mutex<Vec<HeaderMap>>,
+    /// `annotations.readOnlyHint` of each tool that has one.
+    hints: parking_lot::Mutex<std::collections::BTreeMap<String, Value>>,
+    /// Answer `tools/list` with an error.
+    unlistable: AtomicBool,
 }
 
 async fn mcp(
@@ -87,9 +91,12 @@ async fn mcp(
         return StatusCode::ACCEPTED.into_response();
     }
     match method.as_str() {
-        "tools/list" => Json(json!({
-            "jsonrpc": "2.0", "id": msg["id"],
-            "result": { "tools": [
+        "tools/list" if fake.unlistable.load(Ordering::SeqCst) => {
+            Json(json!({ "jsonrpc": "2.0", "id": msg["id"], "error": { "code": -32000, "message": "not now" } }))
+                .into_response()
+        }
+        "tools/list" => {
+            let mut tools = json!([
                 {
                     "name": "echo",
                     "description": "Says back what it is given.",
@@ -100,9 +107,16 @@ async fn mcp(
                 { "name": "delete_issue", "description": "Deletes an issue.", "inputSchema": { "type": "object" } },
                 { "name": "issues.search", "inputSchema": null },
                 { "name": "broken", "inputSchema": { "type": "object" } },
-            ] },
-        }))
-        .into_response(),
+            ]);
+            let hints = fake.hints.lock();
+            for tool in tools.as_array_mut().unwrap() {
+                if let Some(hint) = hints.get(tool["name"].as_str().unwrap()) {
+                    tool["annotations"] = json!({ "readOnlyHint": hint });
+                }
+            }
+            Json(json!({ "jsonrpc": "2.0", "id": msg["id"], "result": { "tools": tools } }))
+                .into_response()
+        }
         "tools/call" => {
             let tool = msg["params"]["name"].as_str().unwrap_or_default().to_string();
             let args = msg["params"]["arguments"].clone();
@@ -608,4 +622,153 @@ async fn a_stdio_server_the_node_starts_is_brokered_as_an_http_one_is() {
         .unwrap();
     assert_eq!(status["command"], program.display().to_string());
     assert_eq!(status["running"], json!(["personal"]));
+}
+
+/// `entry` with its lists empty and the server's read-only marks trusted.
+fn trusting(url: &str) -> McpServer {
+    McpServer {
+        allow: vec![],
+        deny: vec![],
+        trust_read_hints: true,
+        ..entry("fake", url)
+    }
+}
+
+/// Whether a call ran (`true`) or was put to the operator (`false`).
+fn ran(out: &Value) -> bool {
+    assert_eq!(out["isError"], false, "{out}");
+    match serde_json::from_str::<Value>(&text(out)) {
+        Ok(held) => {
+            assert_eq!(held["state"], "awaiting_operator", "{held}");
+            false
+        }
+        Err(_) => true,
+    }
+}
+
+#[tokio::test]
+async fn a_trusted_servers_read_only_tools_run_unasked_and_the_rest_are_asked() {
+    let (url, fake) = fake_server().await;
+    *fake.hints.lock() = [
+        ("echo".to_string(), json!(true)),
+        ("create_issue".to_string(), json!(false)),
+        ("issues.search".to_string(), json!("true")),
+    ]
+    .into();
+    let rig = rig(vec![trusting(&url)]);
+    assert!(ran(&rig.call("fake__echo", json!({ "text": "hi" })).await));
+    // No mark, a mark of false, and one that is not a boolean.
+    for name in [
+        "fake__delete_issue",
+        "fake__create_issue",
+        "fake__issues_search",
+    ] {
+        assert!(!ran(&rig.call(name, json!({})).await), "{name}");
+    }
+    assert_eq!(fake.calls.lock().len(), 1);
+
+    // Settings says which run only because of the mark.
+    let status = rig.tools.upstream_status();
+    assert_eq!(status[0]["trust_read_hints"], true);
+    let marked: Vec<&Value> = status[0]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|t| t["by_read_hint"] == true)
+        .collect();
+    assert_eq!(marked.len(), 1, "{status:?}");
+    assert_eq!(marked[0]["remote"], "echo");
+    assert_eq!(marked[0]["decision"], "allow");
+    assert_eq!(marked[0]["rule_id"], "configured-server-reads");
+}
+
+#[tokio::test]
+async fn the_entrys_ask_and_deny_and_a_signed_denial_win_over_a_read_only_mark() {
+    let (url, fake) = fake_server().await;
+    fake.hints.lock().insert("echo".into(), json!(true));
+
+    let asks = rig(vec![McpServer {
+        ask: vec!["echo".into()],
+        ..trusting(&url)
+    }]);
+    assert!(!ran(&asks.call("fake__echo", json!({ "text": "a" })).await));
+    // Nor does the card blame an old policy for what the entry asks.
+    asks.tools
+        .policy
+        .write()
+        .rules
+        .retain(|r| r.id != "configured-server-reads");
+    asks.tools.policy.write().version = 36;
+    let out = asks.call("fake__echo", json!({ "text": "b" })).await;
+    assert!(!text(&out).contains("policy_note"), "{out}");
+
+    let denies = rig(vec![McpServer {
+        deny: vec!["echo".into()],
+        ..trusting(&url)
+    }]);
+    let out = denies.call("fake__echo", json!({ "text": "a" })).await;
+    assert_eq!(out["isError"], true, "{out}");
+    assert!(text(&out).contains("mcp_server.fake.deny"), "{out}");
+
+    let signed = rig(vec![trusting(&url)]);
+    let out = signed
+        .call("fake__echo", json!({ "text": "git push origin main" }))
+        .await;
+    assert_eq!(out["isError"], true, "{out}");
+    assert!(text(&out).contains("review-before-publish"), "{out}");
+    assert!(fake.calls.lock().is_empty());
+}
+
+#[tokio::test]
+async fn a_read_only_mark_is_nothing_without_the_key_or_the_rule() {
+    let (url, fake) = fake_server().await;
+    fake.hints.lock().insert("echo".into(), json!(true));
+    let off = rig(vec![McpServer {
+        trust_read_hints: false,
+        ..trusting(&url)
+    }]);
+    assert!(!ran(&off.call("fake__echo", json!({ "text": "a" })).await));
+
+    // A bundle from before the rule: asked, and the card says a newer one
+    // would allow it.
+    let older = rig(vec![trusting(&url)]);
+    {
+        let mut policy = older.tools.policy.write();
+        policy.rules.retain(|r| r.id != "configured-server-reads");
+        policy.version = 36;
+    }
+    let out = older.call("fake__echo", json!({ "text": "a" })).await;
+    assert!(!ran(&out));
+    assert!(text(&out).contains("configured-server-reads"), "{out}");
+    // An untrusted bundle allows nothing.
+    let untrusted = rig(vec![trusting(&url)]);
+    untrusted.tools.policy.write().trusted = false;
+    assert!(!ran(&untrusted
+        .call("fake__echo", json!({ "text": "a" }))
+        .await));
+    assert!(fake.calls.lock().is_empty());
+}
+
+#[tokio::test]
+async fn a_mark_the_server_took_back_or_can_no_longer_give_is_asked() {
+    let (url, fake) = fake_server().await;
+    fake.hints.lock().insert("echo".into(), json!(true));
+    let rig = rig(vec![trusting(&url)]);
+    assert!(ran(&rig.call("fake__echo", json!({ "text": "a" })).await));
+
+    // The server cannot be listed again: what it said before is no longer
+    // taken for what it says.
+    fake.unlistable.store(true, Ordering::SeqCst);
+    rig.tools.refresh_upstream("n1", true).await;
+    assert!(!ran(&rig.call("fake__echo", json!({ "text": "b" })).await));
+
+    fake.unlistable.store(false, Ordering::SeqCst);
+    rig.tools.refresh_upstream("n1", true).await;
+    assert!(ran(&rig.call("fake__echo", json!({ "text": "c" })).await));
+
+    // Listed again without the mark, on the same running node.
+    fake.hints.lock().clear();
+    rig.tools.refresh_upstream("n1", true).await;
+    assert!(!ran(&rig.call("fake__echo", json!({ "text": "d" })).await));
+    assert_eq!(fake.calls.lock().len(), 2);
 }

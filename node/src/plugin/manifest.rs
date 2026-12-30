@@ -728,6 +728,7 @@ impl Manifest {
                     remote: tool.name.clone(),
                     description: tool.description.clone().unwrap_or_default(),
                     input_schema: tool.input_schema.clone()?,
+                    read_only: false,
                 })
             })
             .collect()

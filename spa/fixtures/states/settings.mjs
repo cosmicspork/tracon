@@ -674,17 +674,22 @@ const MCP_SERVERS = {
       tools: [],
     },
     // A server behind an access proxy: a header each for two credentials.
+    // Its read-only marks are trusted, so two tools run because of one.
     {
       name: 'pages',
       url: 'https://pages.example.org/mcp',
       channels: ['personal'],
       credential: null,
       headers: { 'CF-Access-Client-Id': 'pages-id', 'CF-Access-Client-Secret': 'pages-secret' },
+      trust_read_hints: true,
       listed: true,
       listed_secs_ago: 75,
       error: null,
       tools: [
         { name: 'pages__list', remote: 'list', description: 'List published pages.', setting: 'allow', decision: 'allow', rule_id: 'mcp_server.pages.allow' },
+        { name: 'pages__show', remote: 'show', description: 'Show one page.', setting: null, decision: 'allow', rule_id: 'configured-server-reads', by_read_hint: true },
+        { name: 'pages__doc_read', remote: 'doc_read', description: 'Read a document.', setting: null, decision: 'allow', rule_id: 'configured-server-reads', by_read_hint: true },
+        { name: 'pages__publish', remote: 'publish', description: 'Publish a page.', setting: null, decision: 'ask', rule_id: null },
       ],
     },
     // A server the node starts itself, over stdio (#1507).

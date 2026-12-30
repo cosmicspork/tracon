@@ -204,6 +204,7 @@ mod tests {
                 command: None,
                 arguments: Some(&none),
                 doc_kinds: Some(&kinds),
+                server_read_hint: false,
             });
             let said = tool["description"].as_str().unwrap();
             if decision.verdict == Verdict::Ask && !said.contains(ASKED) {

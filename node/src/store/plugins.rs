@@ -413,6 +413,7 @@ mod tests {
                 remote: "t".into(),
                 description: format!("from {digest}"),
                 input_schema: serde_json::json!({ "type": "object" }),
+                read_only: false,
             }],
         }
     }

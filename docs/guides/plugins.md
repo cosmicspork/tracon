@@ -16,7 +16,9 @@ own MCP endpoint as `<name>__<tool>`, deferred behind tool search like the node'
 other tools. Each call is decided before the node makes it: a signed policy denial
 refuses it; the entry's `deny` list refuses it, its `ask` list puts it to you, and
 its `allow` list runs it unattended (only while the policy bundle is valid). A tool
-no list names is asked, unless a policy rule allows `<name>__<tool>` by name. An
+no list names is asked, unless a policy rule allows `<name>__<tool>` by name, or the
+entry says `trust_read_hints = true` and the server marks the tool read-only, which the
+shipped policy then runs unattended. An
 asked call is an approval like any other, holding the exact arguments the session
 sent, and runs once you allow it. A server that cannot be reached is reported to
 the caller, not put to you. An agent that comes through a `[remote]` gateway is offered
