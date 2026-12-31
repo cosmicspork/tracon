@@ -8,8 +8,6 @@
   import Plugin from './routes/Plugin.svelte'
   import Plugins from './routes/Plugins.svelte'
   import Metrics from './routes/Metrics.svelte'
-  import Work from './routes/Work.svelte'
-  import WorkItem from './routes/WorkItem.svelte'
   import Promotion from './routes/Promotion.svelte'
   import Home from './routes/Home.svelte'
   import More from './routes/More.svelte'
@@ -276,10 +274,6 @@
       <Enroll />
     {:else if screen.name === 'usage'}
       <Metrics />
-    {:else if screen.name === 'task'}
-      <WorkItem id={screen.id} />
-    {:else if screen.name === 'tasks'}
-      <Work />
     {:else if screen.name === 'more'}
       <More />
     {:else if screen.name === 'memories'}

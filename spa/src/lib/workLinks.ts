@@ -1,4 +1,4 @@
-// What a session or a task is linked to, and the few actions its page
+// What a session is linked to, and the few actions its page
 // offers. Pure, so the wording and the choice of actions are tested once
 // rather than read off a screen. Nothing here derives a next step: the
 // actions are a small fixed set chosen by the session's state.
@@ -42,7 +42,7 @@ export interface WorkLink {
   /** The raw id of the record the text names: on hover and to copy. */
   id?: string
   /** What the id names, so Copy takes its name rather than the chip's text. */
-  kind?: 'task' | 'session'
+  kind?: 'session'
   /** The page this row is on. */
   here?: boolean
   external?: boolean
@@ -56,16 +56,11 @@ export interface WorkLinkGroup {
 
 /**
  * Everything linked to a piece of work, in the order its links row shows it:
- * Task · Plan · Sessions · Review · pull or merge request · Branch. `here`
- * is the page the row is on, so it does not link that page to itself. On a
- * task's page the row is its plan and branch: the page lists its sessions and
- * reviews, with their outcomes, in sections of their own.
+ * Plan · Sessions · Review · pull or merge request · Branch. `here`
+ * is the page the row is on, so it does not link that page to itself.
  */
-export function workLinks(l: WorkLinks, here: { itemId?: string | null; sessionId?: string | null }): WorkLinkGroup[] {
+export function workLinks(l: WorkLinks, here: { sessionId?: string | null }): WorkLinkGroup[] {
   const groups: WorkLinkGroup[] = []
-  if (l.task && here.itemId !== l.task.id) {
-    groups.push({ label: null, links: [{ text: 'Task', href: `/tasks/${l.task.id}`, title: l.task.title || undefined, id: l.task.id, kind: 'task' }] })
-  }
   if (l.plan) {
     const { session, slug } = l.plan
     groups.push({
@@ -77,7 +72,7 @@ export function workLinks(l: WorkLinks, here: { itemId?: string | null; sessionI
       ],
     })
   }
-  if (l.sessions.length && !here.itemId) {
+  if (l.sessions.length) {
     groups.push({
       label: 'Sessions',
       links: l.sessions.map((s) => ({
@@ -90,7 +85,7 @@ export function workLinks(l: WorkLinks, here: { itemId?: string | null; sessionI
       })),
     })
   }
-  const reviews = here.itemId ? [] : [...l.reviews].sort((a, b) => a.created_ms - b.created_ms)
+  const reviews = [...l.reviews].sort((a, b) => a.created_ms - b.created_ms)
   if (reviews.length) {
     groups.push({
       label: null,
@@ -126,41 +121,9 @@ export function sessionActions(
   const none = { execute: false, continue: false, end: false }
   if (s.phase === 'review' || s.phase === 'coordinator' || s.harness_id === 'external') return none
   if (links?.sessions.some((o) => o.continued_from === s.id)) return none
-  if (links?.task && links.task.state === 'closed') return none
   if (s.phase === 'plan' && s.end_reason === 'phase_done' && links?.plan) return { execute: true, continue: false, end: true }
   if (CONTINUABLE_STATES.has(s.state) || (s.end_reason && CONTINUABLE_ENDS.has(s.end_reason))) {
     return { execute: false, continue: true, end: s.state !== 'suspended' }
   }
   return none
-}
-
-/**
- * The session a task's Execute carries on from: its latest, once it has
- * ended or is suspended and nothing continues it. Null starts a new one.
- */
-export function executeFrom(links: WorkLinks | null): string | null {
-  const latest = links?.sessions.at(-1)
-  if (!latest || latest.phase === 'review') return null
-  if (links!.sessions.some((o) => o.continued_from === latest.id)) return null
-  const ended = latest.end_reason !== null || latest.state === 'suspended' || ['closed', 'failed', 'killed_budget'].includes(latest.state)
-  return ended ? latest.id : null
-}
-
-/** A review's row on its task's page: approved landed, new waits on the
- *  operator's verdict, rejected, sent back or gone is put away, and the rest (claimed,
- *  revising, publishing) is under way. */
-export function reviewTone(state: string): 'ok' | 'dim' | 'run' | 'wait' {
-  switch (state) {
-    case 'approved':
-    case 'acknowledged':
-      return 'ok'
-    case 'new':
-      return 'wait'
-    case 'rejected':
-    case 'changes_requested':
-    case 'gone':
-      return 'dim'
-    default:
-      return 'run'
-  }
 }

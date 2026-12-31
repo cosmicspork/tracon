@@ -51,7 +51,6 @@ pub struct ScheduleRun {
     /// Asked for by hand (`POST /api/schedules/{id}/run`), not by the rule.
     pub manual: bool,
     pub session_id: Option<String>,
-    pub work_item_id: Option<String>,
     /// `starting` (asked for, no answer yet), `started` (its session is
     /// going), `skipped` (the last run was still going), `failed` (refused,
     /// or its session failed or ran out of budget) or `succeeded` (its
@@ -102,7 +101,6 @@ impl ScheduleRun {
             fired_ms: r.get("fired_ms")?,
             manual: r.get::<_, i64>("manual")? != 0,
             session_id: r.get("session_id")?,
-            work_item_id: r.get("work_item_id")?,
             outcome: r.get("outcome")?,
             detail: r.get("detail")?,
             ended_ms: r.get("ended_ms")?,
@@ -343,8 +341,8 @@ impl Store {
 fn insert_run(conn: &rusqlite::Connection, run: &ScheduleRun) -> Result<()> {
     conn.execute(
         "INSERT INTO schedule_run (id, schedule_id, due_ms, fired_ms, manual, session_id,
-            work_item_id, outcome, detail, ended_ms)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            outcome, detail, ended_ms)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         params![
             run.id,
             run.schedule_id,
@@ -352,7 +350,6 @@ fn insert_run(conn: &rusqlite::Connection, run: &ScheduleRun) -> Result<()> {
             run.fired_ms,
             run.manual as i64,
             run.session_id,
-            run.work_item_id,
             run.outcome,
             run.detail,
             run.ended_ms,

@@ -1,5 +1,5 @@
-// The links routes (`/api/sessions/:id/links`, `/api/work/:id/links`) answer
-// recorded state only: the task, its plan, the sessions, their reviews and
+// The links route (`/api/sessions/:id/links`) answers
+// recorded state only: the plan, the sessions, their reviews and
 // requests, and the branch. The fixture states describe the work the way
 // they always have (attempts, reviews, workspace); this turns that into the
 // links answer the node would give. A failure (`{ status, body }`) passes
@@ -14,11 +14,10 @@ function planOf(c) {
   return session ? { session, hash: 'e1'.repeat(32) } : { session, slug, hash: 'e1'.repeat(32) }
 }
 
-export function linksOf(c, taskState = 'open') {
+export function linksOf(c) {
   if (!c || c.status) return c
   return {
     channel: c.channel,
-    task: c.kind === 'item' ? { id: c.id, title: c.intent?.title ?? '', state: taskState } : null,
     plan: planOf(c),
     sessions: (c.attempts ?? []).map((a) => ({
       id: a.id,

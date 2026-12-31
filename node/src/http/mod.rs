@@ -268,8 +268,6 @@ pub fn router(state: AppState) -> Router {
         .route("/api/promotions/batch", post(api::batch_promotions))
         .route("/api/promotions/{id}", get(api::get_promotion))
         .route("/api/promotions/{id}/verdict", post(api::decide_promotion))
-        .route("/api/work", get(api::list_work).post(api::add_work))
-        .route("/api/work/ready", get(api::ready_work))
         .route("/api/work/export", get(api::export_work))
         // Operator names for records, replicated; and what a name resolves to.
         .route("/api/names", get(names::list))
@@ -279,12 +277,6 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/resolve", get(names::resolve))
         .route("/api/projects", get(api::list_projects))
-        .route(
-            "/api/work/{id}",
-            get(api::get_work)
-                .put(api::put_work)
-                .delete(api::delete_work),
-        )
         .route("/api/docs", get(api::list_docs))
         .route("/api/docs/{channel}/{slug}", get(api::get_doc))
         .route("/api/shown/{channel}/{slug}/preview", post(shown::preview))
@@ -439,7 +431,6 @@ pub fn router(state: AppState) -> Router {
             get(api::list_sessions).post(api::create_session),
         )
         // One prompt: the item and the session that starts on it.
-        .route("/api/compose", post(api::compose))
         .route(
             "/api/schedules",
             get(schedules::list).post(schedules::create),
@@ -459,8 +450,6 @@ pub fn router(state: AppState) -> Router {
         .route("/api/sessions/{id}/continue", post(api::continue_session))
         .route("/api/sessions/{id}/fork", post(fork::fork_session))
         .route("/api/sessions/{id}/links", get(api::session_links))
-        .route("/api/work/{id}/links", get(api::work_links))
-        .route("/api/work/{id}/close", post(api::close_task))
         .route("/api/sessions/{id}/archive", post(api::archive_session))
         .route("/api/sessions/{id}/unarchive", post(api::unarchive_session))
         .route("/api/sessions/{id}", get(api::get_session))
@@ -1349,12 +1338,6 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
             crate::gc::watch_closed(manager, ended).await;
         });
     }
-    {
-        // A task an older release left open after its change merged, waiting
-        // on an acceptance that is gone, closes now (#1585).
-        let manager = state.manager.clone();
-        tokio::spawn(async move { crate::lifecycle::close_merged(&manager).await });
-    }
     // The restart status follows the work running here as it starts and
     // stops, so the banner and the Settings card name it live.
     tokio::spawn(crate::restart::watch(state.manager.clone()));
@@ -1388,8 +1371,8 @@ pub async fn serve(listen: SocketAddr) -> Result<()> {
                 // A session waiting for a sign-in carries on once one is
                 // here, or ends once it has waited too long.
                 manager.wake_signed_in().await;
-                // A suspended session whose item another node closed ends
-                // here, and is not carried on.
+                // A suspended session whose changes were all merged or
+                // closed ends here, and is not carried on.
                 manager.end_closed_suspended().await;
                 // A session the node stopped under while it waited on the
                 // operator is carried on once they have decided.

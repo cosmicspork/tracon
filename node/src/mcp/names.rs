@@ -9,7 +9,6 @@
 
 use serde_json::{Map, Value};
 
-use super::work;
 use crate::names::{self, is_full_id, kind, Resolved};
 use crate::store::Store;
 
@@ -24,16 +23,6 @@ fn kind_of_arg(key: &str) -> Option<&'static str> {
         "question_id" | "question_ids" => kind::QUESTION,
         _ => return None,
     })
-}
-
-/// A work tool's `id` and `deps` name tasks.
-fn task_args(tool: &str) -> &'static [&'static str] {
-    match tool {
-        work::WORK_SHOW | work::WORK_DELETE | work::WORK_CLOSE => &["id"],
-        work::WORK_UPDATE => &["id", "deps"],
-        work::WORK_DISCOVER => &["deps"],
-        _ => &[],
-    }
 }
 
 /// One argument value, resolved: a full id stays, anything else that names
@@ -80,7 +69,6 @@ fn resolve_value(
 pub(super) fn resolve_args(
     store: &Store,
     channel: &str,
-    tool: &str,
     args: &Value,
 ) -> Result<Option<Value>, String> {
     let Some(obj) = args.as_object() else {
@@ -89,11 +77,7 @@ pub(super) fn resolve_args(
     let mut out = obj.clone();
     let mut changed = false;
     for (key, value) in out.iter_mut() {
-        let kind = if task_args(tool).contains(&key.as_str()) {
-            kind::TASK
-        } else if let Some(kind) = kind_of_arg(key) {
-            kind
-        } else {
+        let Some(kind) = kind_of_arg(key) else {
             continue;
         };
         resolve_value(store, channel, kind, value, &mut changed)?;
@@ -178,14 +162,12 @@ mod tests {
         let store = Store::open_in_memory().unwrap();
         let tid = "ab".repeat(32);
         store
-            .write_change(
-                "n1",
-                "personal",
-                "work_item",
-                tracon_sync::ChangeOp::Upsert,
-                &tid,
-                json!({"channel": "personal", "title": "Ship it", "body": "", "state": "open",
-                       "priority": 0, "deps_json": "[]", "created_ms": 1, "updated_ms": 1}),
+            .conn()
+            .execute(
+                "INSERT INTO work_item (id, channel, title, body, state, deps_json, site, site_seq,
+                                        hlc_ms, created_ms, updated_ms)
+                 VALUES (?1, 'personal', 'Ship it', '', 'open', '[]', 'n1', 1, 1, 1, 1)",
+                [&tid],
             )
             .unwrap();
         let task = names::generated("task", &tid);
@@ -201,33 +183,10 @@ mod tests {
         assert_eq!(out["items"][0]["name"], "kept");
         assert!(out.get("doc_name").is_none());
 
-        let resolved = resolve_args(
-            &store,
-            "personal",
-            work::WORK_UPDATE,
-            &json!({ "id": task, "deps": [task.to_uppercase()] }),
-        )
-        .unwrap()
-        .unwrap();
-        assert_eq!(resolved["id"], tid.as_str());
-        assert_eq!(resolved["deps"][0], tid.as_str());
-        // A full id, a key that names no record, or an unknown handle is left
-        // alone, for the tool to judge.
-        for args in [
-            json!({ "id": tid }),
-            json!({ "title": "x" }),
-            json!({ "id": "abab" }),
-        ] {
-            assert!(resolve_args(&store, "personal", work::WORK_SHOW, &args)
-                .unwrap()
-                .is_none());
-        }
-        // `id` is a task only on the work tools.
-        assert!(
-            resolve_args(&store, "personal", "recall", &json!({ "id": task }))
-                .unwrap()
-                .is_none()
-        );
+        // `id` alone names no kind, so nothing is guessed from it.
+        assert!(resolve_args(&store, "personal", &json!({ "id": task }))
+            .unwrap()
+            .is_none());
     }
 
     /// Argument keys that end in `_id` or `_ids` but name no record a name
@@ -286,7 +245,6 @@ mod tests {
         all.extend(stash::definitions());
         all.extend(branch::definitions());
         all.extend(setup::definitions());
-        all.extend(work::definitions());
         all.extend(approvals::definitions());
         all
     }
@@ -312,9 +270,8 @@ mod tests {
             let mut keys = Vec::new();
             id_keys(&tool["inputSchema"], &mut keys);
             for key in keys {
-                let covered = task_args(&name).contains(&key.as_str())
-                    || kind_of_arg(&key).is_some()
-                    || NOT_RECORDS.iter().any(|(k, _)| *k == key);
+                let covered =
+                    kind_of_arg(&key).is_some() || NOT_RECORDS.iter().any(|(k, _)| *k == key);
                 let named_like = key.ends_with("_id") || key.ends_with("_ids");
                 if named_like && !covered {
                     uncovered.push(format!("{name}.{key}"));
@@ -371,7 +328,6 @@ mod tests {
         let resolved = resolve_args(
             &store,
             "personal",
-            "issue_report_status",
             &json!({ "issue_ids": [issue_name], "question_id": question_name }),
         )
         .unwrap()

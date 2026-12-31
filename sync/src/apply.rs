@@ -853,62 +853,6 @@ mod tests {
         assert_eq!(state, "open");
     }
 
-    #[test]
-    fn work_items_replicate_and_a_later_close_wins() {
-        let mut a = db();
-        let mut b = db();
-        let row = json!({"channel": "personal", "project_id": "p", "title": "Ship it", "body": "", "state": "open", "priority": 2, "deps_json": "[\"other\"]", "created_ms": 1, "updated_ms": 1});
-        let open = write_change(
-            &mut a,
-            "A",
-            "personal",
-            "work_item",
-            ChangeOp::Upsert,
-            "w1",
-            row.clone(),
-            1000,
-        )
-        .unwrap();
-        let mut closed_row = row.clone();
-        closed_row["state"] = json!("closed");
-        closed_row["closed_by_session"] = json!("s9");
-        closed_row["updated_ms"] = json!(2);
-        let close = write_change(
-            &mut b,
-            "B",
-            "personal",
-            "work_item",
-            ChangeOp::Upsert,
-            "w1",
-            closed_row,
-            3000,
-        )
-        .unwrap();
-        // B learns the open row after it already closed the item: the older
-        // upsert loses, the close stands.
-        assert_eq!(
-            apply_changes(&mut b, "A", "personal", &[open], 4000).unwrap(),
-            vec![Applied::Lost]
-        );
-        assert_eq!(
-            apply_changes(&mut a, "B", "personal", &[close], 4000).unwrap(),
-            vec![Applied::Stored]
-        );
-        for c in [&a, &b] {
-            let (state, deps, by): (String, String, String) = c
-                .query_row(
-                    "SELECT state, deps_json, closed_by_session FROM work_item WHERE id = 'w1'",
-                    [],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-                )
-                .unwrap();
-            assert_eq!(
-                (state.as_str(), deps.as_str(), by.as_str()),
-                ("closed", "[\"other\"]", "s9")
-            );
-        }
-    }
-
     fn name_row(name: &str) -> Value {
         json!({"channel": "personal", "kind": "session", "entity_id": "s1", "name": name,
                "created_ms": 1, "updated_ms": 1})
@@ -998,15 +942,14 @@ mod tests {
     fn a_change_for_an_unknown_table_is_dropped_without_stalling_its_site() {
         let mut a = db();
         let mut old = db();
-        let task = |title: &str| json!({"channel": "personal", "title": title, "body": "", "state": "open", "priority": 0, "deps_json": "[]", "created_ms": 1, "updated_ms": 1});
         let before = write_change(
             &mut a,
             "A",
             "personal",
-            "work_item",
+            "memory",
             ChangeOp::Upsert,
             "w1",
-            task("one"),
+            fact("one", "one"),
             1000,
         )
         .unwrap();
@@ -1026,10 +969,10 @@ mod tests {
             &mut a,
             "A",
             "personal",
-            "work_item",
+            "memory",
             ChangeOp::Upsert,
             "w2",
-            task("two"),
+            fact("two", "two"),
             1002,
         )
         .unwrap();
@@ -1051,10 +994,10 @@ mod tests {
             &mut a,
             "A",
             "personal",
-            "work_item",
+            "memory",
             ChangeOp::Upsert,
             "w3",
-            task("three"),
+            fact("three", "three"),
             1003,
         )
         .unwrap();
@@ -1069,7 +1012,7 @@ mod tests {
             vec![Applied::Malformed]
         );
         let n: i64 = old
-            .query_row("SELECT count(*) FROM work_item", [], |r| r.get(0))
+            .query_row("SELECT count(*) FROM memory", [], |r| r.get(0))
             .unwrap();
         assert_eq!(n, 3);
     }

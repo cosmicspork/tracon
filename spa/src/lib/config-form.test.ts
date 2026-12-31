@@ -338,25 +338,25 @@ test('a save reports a conflict, a refusal by field, a cancelled step-up, or the
   expect(conflict.kind).toBe('conflict')
 
   const refused = await saveOps(async () => {
-    throw new ApiError(422, 'refused', undefined, [{ field: 'publish.gh', message: '"/tmp/gh": an agent could write it' }], 'refused')
+    throw new ApiError(422, 'refused', [{ field: 'publish.gh', message: '"/tmp/gh": an agent could write it' }], 'refused')
   }, 'h1', ops, keys)
   expect(refused).toEqual({ kind: 'refused', reason: 'refused', message: 'refused', fields: { 'publish.gh': ['"/tmp/gh": an agent could write it'] }, general: [] })
 
   const invalid = await saveOps(async () => {
-    throw new ApiError(422, 'node.toml would not load', undefined, undefined, 'invalid')
+    throw new ApiError(422, 'node.toml would not load', undefined, 'invalid')
   }, 'h1', ops, keys)
   expect(invalid).toEqual({ kind: 'refused', reason: 'invalid', message: 'node.toml would not load', fields: {}, general: ['node.toml would not load'] })
 
   // A hidden character is named at the place in the body: the key of that operation.
   const hidden = await saveOps(async () => {
-    throw new ApiError(422, 'ops[0].value holds U+202E, a control, format or separator character a confirmation could not show; it is refused', undefined, [{ field: 'ops[0].value', message: 'holds U+202E' }], 'hidden_character')
+    throw new ApiError(422, 'ops[0].value holds U+202E, a control, format or separator character a confirmation could not show; it is refused', [{ field: 'ops[0].value', message: 'holds U+202E' }], 'hidden_character')
   }, 'h1', ops, keys)
   expect(hidden.kind === 'refused' && hidden.fields).toEqual({ 'publish.gh': ['Holds U+202E: an invisible or control character. Retype the value.'] })
   expect(hidden.kind === 'refused' && hidden.general).toEqual([])
 
   // Too much to confirm at once: no field, and what to do about it.
   const large = await saveOps(async () => {
-    throw new ApiError(422, 'this edit changes more sensitive keys than one confirmation can show (9); split it into smaller edits', undefined, undefined, 'too_large')
+    throw new ApiError(422, 'this edit changes more sensitive keys than one confirmation can show (9); split it into smaller edits', undefined, 'too_large')
   }, 'h1', ops, keys)
   expect(large.kind === 'refused' && large.general).toEqual([
     'this edit changes more sensitive keys than one confirmation can show (9); split it into smaller edits',
@@ -365,7 +365,7 @@ test('a save reports a conflict, a refusal by field, a cancelled step-up, or the
 
   // A key only the host changes: the node's reason lands on the key.
   const hostOnly = await saveOps(async () => {
-    throw new ApiError(422, 'refused', undefined, [{ field: 'sandbox.base_image', message: 'sandbox.base_image is an image the node runs with its own sockets' }], 'refused')
+    throw new ApiError(422, 'refused', [{ field: 'sandbox.base_image', message: 'sandbox.base_image is an image the node runs with its own sockets' }], 'refused')
   }, 'h1', [{ op: 'set', key: 'sandbox.base_image', value: 'x' }], ['sandbox.base_image'])
   expect(hostOnly.kind === 'refused' && Object.keys(hostOnly.fields)).toEqual(['sandbox.base_image'])
 

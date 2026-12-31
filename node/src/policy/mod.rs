@@ -473,7 +473,7 @@ pub struct Request<'a> {
 /// production incident has to be able to say so. The fields that say where it
 /// goes (a key, a project, a slug) are still matched.
 fn prose_fields(action: &str) -> &'static [&'static str] {
-    use crate::mcp::{github, gitlab, review, work};
+    use crate::mcp::{github, gitlab, review};
     match action {
         // The note and the commit message are the agent's account of the
         // work, which may well say what it did not push.
@@ -487,8 +487,6 @@ fn prose_fields(action: &str) -> &'static [&'static str] {
             "forge.comment",
         ],
         review::SUBMIT_REPORT => &["title", "body"],
-        // A work item describes work, which may well be a push or a merge.
-        work::WORK_DISCOVER | work::WORK_UPDATE | work::WORK_CREATE => &["title", "body"],
         // A plugin's tool has the prose its schema marks stripped by the node
         // (`mcp::Tools::policy_arguments`) before it gets here.
         // An issue's text is for its readers, and may well name what the
@@ -1036,8 +1034,8 @@ mod tests {
         assert_eq!(
             (policy().version, sha.as_str()),
             (
-                38,
-                "5243304e3a0b4f4bd4e7930bf900860d3aa42f49bbc8c126e30504c9bc897063"
+                39,
+                "3250347dd08e9dd75262ebe8c8282be7ec5458c395deb48f550101475cda898a"
             ),
             "working-agreements.toml changed: raise its version and pin the new hash"
         );

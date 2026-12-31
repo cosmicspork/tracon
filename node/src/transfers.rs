@@ -6,13 +6,13 @@
 //! A version 2 package also carries the branch's Git history (a bundle of its
 //! commits from its base, the base commit, the branch name and the forge the
 //! work came from), so the import recreates the real branch on the receiver's
-//! own clone, and, for a move, the source session's links (its work item,
+//! own clone, and, for a move, the source session's links (its
 //! project, budget and last state), so the new session takes the work over.
 //! A version 1 package (files only) still verifies and imports as before.
 //!
 //! A fork is a version 2 package too: the branch's history, the source
 //! session it was forked from, and how the fork starts (its own branch name,
-//! model, budget and task). Its source keeps running and keeps its task; the
+//! model and budget). Its source keeps running and keeps its reviews; the
 //! receiver starts the fork once the package is staged, as a forwarded
 //! session start from a member of the channel would.
 
@@ -198,8 +198,7 @@ pub struct TransferHandoff {
 }
 
 /// How a forked session starts: on a branch of its own, with its own model,
-/// budget and harness when the operator chose them (else the source's), and
-/// on a task of its own or none. The source keeps its task.
+/// budget and harness when the operator chose them (else the source's).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TransferFork {
     /// The fork's own branch, which the source's commits are checked out on.
@@ -210,10 +209,12 @@ pub struct TransferFork {
     pub budget_tokens: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harness: Option<String>,
-    /// An existing task on the channel for the fork to take.
+    /// An existing task for the fork, from an older node only; nothing sends
+    /// one now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work_item_id: Option<String>,
-    /// A new task made for the fork where it starts.
+    /// A new task for the fork, from an older node only: its words go in the
+    /// fork's prompt ([`TransferFork::task`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new_item: Option<ForkItem>,
     /// The runtime the fork executes on where it starts. Absent: that
@@ -225,6 +226,23 @@ pub struct TransferFork {
         deserialize_with = "crate::provider::de_execute_on"
     )]
     pub execute_on: Option<crate::provider::ProviderKind>,
+}
+
+impl TransferFork {
+    /// The task an older node gave the fork, as words: a new one from the
+    /// package, or an existing one when this node still stores it.
+    pub fn task(&self, store: &Store) -> Result<Option<ForkItem>, crate::store::StoreError> {
+        if self.new_item.is_some() {
+            return Ok(self.new_item.clone());
+        }
+        let Some(id) = self.work_item_id.as_deref() else {
+            return Ok(None);
+        };
+        Ok(store.stored_task(id)?.map(|task| ForkItem {
+            title: task.title,
+            body: task.body,
+        }))
+    }
 }
 
 /// A task made for a fork as it starts.
@@ -264,8 +282,8 @@ pub enum TransferIntent {
     /// new session holds nothing of the source's.
     #[default]
     Handoff,
-    /// The work moves: the new session takes over the source's work item,
-    /// project and budget, links back to it, and the source is closed once
+    /// The work moves: the new session takes over the source's project
+    /// and budget, links back to it, and the source is closed once
     /// the receiver has imported.
     Move,
     /// The work is forked: a new session starts on a branch of its own from
@@ -1468,13 +1486,13 @@ fn context_json(transfer: &SignedTransfer) -> Value {
 /// the one handoff builder (`session::handoff::compose`). `None` for a
 /// handoff with no note, which starts as an import always has. `history` is
 /// whether the branch's commits arrived (a version 1 package, or one whose
-/// base the receiver could not read, has only the files). `work_item_id` is
-/// a fork's own task here.
+/// base the receiver could not read, has only the files). `task` is what
+/// an older node gave a fork to do.
 pub fn first_prompt(
     transfer: &SignedTransfer,
     branch: &str,
     history: bool,
-    work_item_id: Option<&str>,
+    task: Option<&ForkItem>,
 ) -> Option<String> {
     use crate::session::handoff::{self, Bundle};
     let payload = &transfer.payload;
@@ -1499,7 +1517,7 @@ pub fn first_prompt(
             branch,
             note,
             history,
-            work_item_id,
+            task,
             root_prompt,
             later,
             bundle,
@@ -1538,11 +1556,6 @@ pub fn first_prompt(
         bundle,
     });
     push_note(&mut out, "The note it was sent with:", note);
-    if let Some(item) = source.work_item_id.as_deref() {
-        out.push_str(&format!(
-            "\n\nIt was working on item {item}, which is yours now."
-        ));
-    }
     if !source.open_reviews.is_empty() {
         out.push_str(
             "\n\nIt had these open on its own node, and they stay there as they are; they \
@@ -1640,8 +1653,8 @@ pub struct ForkPrompt<'a> {
     pub note: &'a str,
     /// Whether the branch's commits arrived, not only its files.
     pub history: bool,
-    /// The task the fork itself is on, when it has one.
-    pub work_item_id: Option<&'a str>,
+    /// What an older node gave the fork to do, as a task of its own.
+    pub task: Option<&'a ForkItem>,
     /// The lineage's first prompt and the later ones, as the handoff has
     /// them.
     pub root_prompt: Option<&'a crate::session::handoff::Prompt>,
@@ -1651,8 +1664,8 @@ pub struct ForkPrompt<'a> {
 }
 
 /// A fork's first prompt, through the one handoff builder: that it is a fork
-/// of the source at a commit, that the source carries on with its own task,
-/// reviews and branch, the task as the lineage was given it, what the fork
+/// of the source at a commit, that the source carries on with its own
+/// reviews and branch, what the lineage was asked, what the fork
 /// has (its own branch, with the commits, and the source's bundle
 /// read-only), the operator's note, and the source's last check. Written
 /// alike for a fork on the same node and one on another.
@@ -1662,7 +1675,7 @@ pub fn fork_prompt(fork: &ForkPrompt<'_>) -> String {
     let short = fork.head_sha.get(..12).unwrap_or(fork.head_sha);
     let why = format!(
         "This session is a fork of {} (id {}) at commit {short}, on node {}, where it was {} \
-         in the {} phase. That session carries on as it was, with its own task, reviews and \
+         in the {} phase. That session carries on as it was, with its own reviews and \
          branch{}; what it left is yours to read, and its scratchpad was copied for you to \
          carry on separately.",
         crate::names::session(&source.session_id),
@@ -1689,17 +1702,13 @@ pub fn fork_prompt(fork: &ForkPrompt<'_>) -> String {
         "The operator's note for this fork:",
         fork.note.trim(),
     );
-    let mut tasks = String::new();
-    if let Some(item) = source.work_item_id.as_deref() {
-        tasks.push_str(&format!(
-            "It is working on item {item}, which stays with it. "
-        ));
+    if let Some(task) = fork.task {
+        push_note(
+            &mut out,
+            "What this fork is for:",
+            format!("{}\n\n{}", task.title, task.body).trim(),
+        );
     }
-    match fork.work_item_id {
-        Some(item) => tasks.push_str(&format!("You are on item {item}.")),
-        None => tasks.push_str("You are on no item."),
-    }
-    out.push_str(&format!("\n\n{tasks}"));
     if !source.open_reviews.is_empty() {
         out.push_str(
             "\n\nIt has these open, and they stay with it; they are not yours to poll. When \
@@ -2242,7 +2251,6 @@ mod tests {
             "`~/handoff/s1/`",
             "brief.md",
             "stayed on node",
-            "item item-1, which is yours now",
         ] {
             assert!(
                 prompt.contains(expected),
@@ -2314,13 +2322,18 @@ mod tests {
         )
         .unwrap();
         transfer.verify().unwrap();
-        let prompt = first_prompt(&transfer, "feat/move-fork", true, Some("item-9")).unwrap();
+        let task = ForkItem {
+            title: "Try the other parser".into(),
+            body: "Keep the grammar.".into(),
+        };
+        let prompt = first_prompt(&transfer, "feat/move-fork", true, Some(&task)).unwrap();
         for expected in [
             "is a fork of",
             "> migrate the ledger to v2",
             "`~/handoff/s1/`",
             "The operator sent its whole log",
-            "You are on item item-9.",
+            "Try the other parser",
+            "Keep the grammar.",
         ] {
             assert!(
                 prompt.contains(expected),
@@ -2474,7 +2487,7 @@ mod tests {
     }
 
     /// A fork is told it is a fork of its source at the head, that the
-    /// source keeps its task and reviews, its own branch, and the note.
+    /// source keeps its reviews and branch, its own branch and the note.
     #[test]
     fn a_fork_is_told_what_it_forked_from_and_that_the_source_carries_on() {
         let (store, identity, candidate_id) = setup();
@@ -2496,10 +2509,9 @@ mod tests {
             "(id s1) at commit ",
             &HEAD_SHA[..12],
             "carries on as it was",
-            "its own task, reviews and branch `feat/move`",
+            "its own reviews and branch `feat/move`",
             "a branch of your own, `feat/move-fork`",
             "> try the other parser",
-            "item item-1, which stays with it",
             "review `rev-1` (pending): Add the thing",
             "last check `just check` came to failed, exit 1",
         ] {
@@ -2508,7 +2520,6 @@ mod tests {
                 "{expected:?} missing from:\n{prompt}"
             );
         }
-        assert!(!prompt.contains("yours now"), "{prompt}");
         assert!(!prompt.contains("Which base?"), "{prompt}");
     }
 
@@ -2609,7 +2620,6 @@ mod tests {
             "(id s1), which was moved here",
             "branch `feat/move`, with its commits",
             "> finish the migration, then resubmit",
-            "item item-1, which is yours now",
             "review `rev-1` (pending): Add the thing",
             "`submit_review` from this branch",
             "last check `just check` came to failed, exit 1",

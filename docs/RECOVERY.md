@@ -83,7 +83,7 @@ it a recovery route rather than another feature to keep working.
 
 If the node is up and the problem is a stuck *session* rather than a broken
 node, prefer the middle road: `[external]` gives a harness you start yourself
-the node's tools — the forge, the tracker, the ledger, documents, memory, and
+the node's tools — the forge, the tracker, memory, and
 `submit_review` against your own worktree — without the operator ever handing
 it a credential. It gives up the boundary and nothing else, and the work still
 lands through review. `tracon external show` prints the line to register it.
@@ -378,7 +378,7 @@ on macOS both are `~/Library/Application Support/tracon/`.
 | `node.toml.last-good`, `node.toml.failed-<ms>` | the last file the node ran well on, and any it put aside (below) | kept beside `node.toml`; safe to delete |
 | `node-identity.seed` | the node's identity, 32 bytes of hex | **back it up first** |
 | `credentials.sealed` | the broker | sealed under a key derived from the seed — worthless without it |
-| `node.db` | sessions, corpus, ledger, channel keys, candidates and evidence | back it up |
+| `node.db` | sessions, corpus, channel keys, candidates and evidence | back it up |
 | `policy.toml`, `policy.toml.sig`, `policy-key.pub` | the signed bundle the node reads at startup | back it up |
 | `policy-key.rotations` | the operator key's rotations this node made or took | back it up with the bundle |
 | `policy-key` | the operator key's private half, if this node holds it | back it up, separately; see [The operator key](#the-operator-key) |
@@ -420,8 +420,8 @@ identity, `tracon enroll` against the hub with a fresh invitation, and have the
 channels shared to the new node id. Credentials must be imported again —
 `credentials.sealed` cannot be opened by a different identity, by design. The
 corpus comes back on its own once the channel keys are there: every node keeps
-a replica, so memories and the ledger re-replicate from the hub.
-Sessions, candidates, evidence, and the documents an older release stored do not —
+a replica, so memories re-replicate from the hub.
+Sessions, candidates, evidence, and the documents and tasks an older release stored do not —
 they are node-local, and `node.db` is the only copy.
 
 The mesh's home keeps the hub's frames, members and claims under `home/` in the same
@@ -491,7 +491,7 @@ that does not verify still renders — it says so on the manifest line rather
 than refusing to open, because an archive that will not open is not an archive.
 
 The whole node exports the same way, as [data contract v1](reference/data-contract.md):
-sessions, events, work items, decisions, drafts, documents, memories, workspace
+sessions, events, stored tasks, decisions, drafts, documents, memories, workspace
 state, evidence and provenance, one signed JSONL file with credentials and keys
 left out (transcripts are kept, and can carry anything a session saw):
 

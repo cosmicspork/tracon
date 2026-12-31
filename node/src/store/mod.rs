@@ -41,7 +41,6 @@ pub mod outcome;
 pub mod passkeys;
 mod pinned_notes;
 pub mod pipeline_follow;
-pub mod plugin_events;
 pub mod plugins;
 pub mod policy_rollouts;
 pub mod publication;
@@ -62,6 +61,7 @@ pub mod shown;
 pub mod shown_pages;
 pub mod snapshot;
 pub mod stored_documents;
+pub mod tasks;
 pub mod transfers;
 pub mod vectors;
 pub use corpus::*;
@@ -381,10 +381,6 @@ impl Store {
                 s.origin
             ],
         )?;
-        // A session taking an item a plugin created changes who holds it.
-        if let Some(item) = s.work_item_id.as_deref().filter(|_| s.phase != "review") {
-            plugin_events::record_held(&conn, item)?;
-        }
         Ok(())
     }
 
@@ -442,18 +438,6 @@ impl Store {
         )
         .optional()
         .map_err(Into::into)
-    }
-
-    /// Every session that ever held an item, oldest first.
-    pub fn sessions_of_work_item(&self, work_item_id: &str) -> Result<Vec<SessionRow>> {
-        let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare(&format!(
-            "{SESSION_SELECT} WHERE work_item_id=?1 ORDER BY created_ms"
-        ))?;
-        let rows = stmt
-            .query_map([work_item_id], SessionRow::from_row)?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        Ok(rows)
     }
 
     /// Every session, or every session in one state. Archived rows are
@@ -894,12 +878,9 @@ impl Store {
         // the request from the queue.
         let mut stmt = conn.prepare(
             "SELECT p.*, COALESCE(s.channel, p.channel) AS intent_channel, s.phase AS intent_phase,
-                    s.branch AS intent_branch, s.state AS intent_session_state,
-                    s.work_item_id AS intent_work_item_id,
-                    w.title AS intent_work_item_title
+                    s.branch AS intent_branch, s.state AS intent_session_state
              FROM permission_request p
              LEFT JOIN session s ON s.id = p.session_id
-             LEFT JOIN work_item w ON w.id = s.work_item_id AND w.deleted = 0
              WHERE p.state='new' ORDER BY p.created_ms ASC",
         )?;
         let mut rows: Vec<PermissionView> = stmt
@@ -2935,7 +2916,7 @@ pub struct UsageTotal {
     /// When grouped by session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
-    /// The session's work item title, else its review's.
+    /// The title of the task it was on, else its review's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3710,7 +3691,7 @@ mod records {
     }
 
     /// What the session holding a request was started to do. Derived at read
-    /// time from the session and its work item rather than stored on the
+    /// time from the session rather than stored on the
     /// request: the request is about one call, the intent is about the session
     /// that made it, and the two change independently. Every field is
     /// optional because a mirrored request can arrive before its session does.
@@ -3719,8 +3700,6 @@ mod records {
         pub channel: Option<String>,
         pub phase: Option<String>,
         pub branch: Option<String>,
-        pub work_item_id: Option<String>,
-        pub work_item_title: Option<String>,
         /// The state of the session that raised it. A request whose session
         /// has ended can no longer reach a running harness, whatever the
         /// operator answers.
@@ -3762,8 +3741,6 @@ mod records {
                     channel: r.get("intent_channel")?,
                     phase: r.get("intent_phase")?,
                     branch: r.get("intent_branch")?,
-                    work_item_id: r.get("intent_work_item_id")?,
-                    work_item_title: r.get("intent_work_item_title")?,
                     session_state: r.get("intent_session_state")?,
                 },
             })

@@ -30,7 +30,7 @@ const CALLER: &str = r#"name = "caller"
 version = "1.0.0"
 contract = 1
 exec = ["bin/caller"]
-node_methods = ["approval/request", "approval/status", "approval/withdraw", "notify", "tools/call", "work/create", "work/show", "work/list", "events/subscribe"]
+node_methods = ["approval/request", "approval/status", "approval/withdraw", "notify", "tools/call"]
 
 [[tool]]
 name = "node"
@@ -43,6 +43,18 @@ version = "1.0.0"
 contract = 1
 exec = ["bin/modest"]
 node_methods = ["approval/request"]
+
+[[tool]]
+name = "node"
+hint = "write"
+"#;
+
+/// One built for a node that kept tasks.
+const DATED: &str = r#"name = "dated"
+version = "1.0.0"
+contract = 1
+exec = ["bin/dated"]
+node_methods = ["notify", "work/create", "work/show", "work/list", "events/subscribe"]
 
 [[tool]]
 name = "node"
@@ -126,10 +138,10 @@ fn rig(channel: &str, entries: Vec<PluginEntry>, policy: Policy) -> Rig {
         .insert_session(&support::rows::session_row(channel, &node, channel))
         .unwrap();
     let state = Config::state_dir();
-    for manifest in [CALLER, MODEST, OPEN, GUARDED] {
+    for manifest in [CALLER, MODEST, DATED, OPEN, GUARDED] {
         support::plugin::install(&store, &state, manifest);
     }
-    for plugin in ["caller", "modest"] {
+    for plugin in ["caller", "modest", "dated"] {
         let data = install::data_dir(&state, plugin).join(channel);
         std::fs::create_dir_all(&data).unwrap();
         std::fs::write(data.join("tools"), "node\n").unwrap();
@@ -842,491 +854,12 @@ async fn a_plugin_withdraws_a_card_it_raised_and_nobody_is_said_to_have_decided_
 /// so the agent's call that drives it runs.
 fn shipped_with(extra: &str) -> Policy {
     let mut policy: Policy = toml::from_str(&format!(
-        "{}\n[[rule]]\nid = \"test-allow\"\nverdict = \"allow\"\nreason = \"Under test.\"\nkinds = [\"tool\"]\nmatches = [\"caller__node\", \"modest__node\"]\n{extra}",
+        "{}\n[[rule]]\nid = \"test-allow\"\nverdict = \"allow\"\nreason = \"Under test.\"\nkinds = [\"tool\"]\nmatches = [\"caller__node\", \"modest__node\", \"dated__node\"]\n{extra}",
         tracon::policy::WORKING_AGREEMENTS
     ))
     .unwrap();
     policy.trusted = true;
     policy
-}
-
-#[tokio::test]
-async fn a_plugin_creates_shows_and_lists_work_items_stamped_with_its_origin() {
-    let rig = rig("ledger", vec![], shipped_with(""));
-    let out = rig
-        .node(
-            "work/create",
-            json!({
-                "title": "DEV-1234: Rotate the SIS feed credentials",
-                "body": "Rotate them.",
-                "priority": "Urgent",
-                "project": "https://gitlab.example.edu/group/repo.git",
-                "origin_ref": "task:0190c1",
-            }),
-        )
-        .await;
-    let item = result(&out).clone();
-    let id = item["id"].as_str().unwrap().to_string();
-    assert_eq!(item["title"], "DEV-1234: Rotate the SIS feed credentials");
-    assert_eq!(item["body"], "Rotate them.");
-    assert_eq!(item["priority"], 4);
-    assert_eq!(
-        item["origin"],
-        json!({ "plugin": "caller", "ref": "task:0190c1" })
-    );
-    // The project a session on a checkout of that repository would use.
-    let project = tracon::corpus::project::project_id("ledger", "gitlab.example.edu/group/repo");
-    assert_eq!(item["project"]["id"], project.as_str(), "{item}");
-    assert_eq!(item["project"]["name"], "repo");
-    let row = rig.store.work_get(&id).unwrap().unwrap();
-    assert_eq!(row.origin_plugin.as_deref(), Some("caller"));
-    assert_eq!(row.origin_ref.as_deref(), Some("task:0190c1"));
-    assert_eq!(row.channel, "ledger");
-
-    // The default priority, no project, and a different spelling of the
-    // same remote naming the same project.
-    let out = rig
-        .node(
-            "work/create",
-            json!({ "title": "Second", "project": "git@gitlab.example.edu:group/repo" }),
-        )
-        .await;
-    assert_eq!(result(&out)["priority"], 2);
-    assert_eq!(result(&out)["project"]["id"], project.as_str());
-    let out = rig.node("work/create", json!({ "title": "Third" })).await;
-    assert_eq!(result(&out)["project"], Value::Null);
-    assert_eq!(result(&out)["origin"]["ref"], Value::Null);
-
-    // An item the operator made has no origin, and `origin: self` leaves it
-    // out.
-    let theirs = tracon::corpus::work::create(
-        &rig.store,
-        rig.manager.bus(),
-        rig.manager.node_id(),
-        tracon::corpus::work::NewWork {
-            channel: "ledger".into(),
-            project_id: None,
-            title: "The operator's".into(),
-            body: String::new(),
-            deps: vec![],
-            priority: 2,
-            discovered_from: None,
-            discovered_by_session: None,
-            discovered_by_lane: None,
-            origin_plugin: None,
-            origin_ref: None,
-        },
-    )
-    .unwrap();
-    let out = rig.node("work/list", json!({})).await;
-    assert_eq!(result(&out)["total"], 4, "{out}");
-    let out = rig.node("work/list", json!({ "origin": "self" })).await;
-    let listed: Vec<&str> = result(&out)["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|i| i["title"].as_str().unwrap())
-        .collect();
-    assert_eq!(listed.len(), 3, "{out}");
-    assert!(!listed.contains(&"The operator's"));
-    let out = rig
-        .node("work/list", json!({ "origin": "self", "query": "SIS" }))
-        .await;
-    assert_eq!(result(&out)["total"], 1);
-
-    let out = rig.node("work/show", json!({ "id": id })).await;
-    assert_eq!(result(&out)["origin"]["plugin"], "caller");
-    assert_eq!(result(&out)["body"], "Rotate them.");
-    let out = rig.node("work/show", json!({ "id": theirs.id })).await;
-    assert!(result(&out).get("origin").is_none(), "{out}");
-
-    // Logged on the channel under the plugin's lane.
-    let events = rig.store.external_events_after("ledger", 0, 100).unwrap();
-    assert!(
-        events
-            .iter()
-            .any(|e| e.lane.as_deref() == Some("plugin:caller")
-                && e.kind == "tool_decided"
-                && e.payload["tool"] == "work_create"
-                && e.payload["decision"] == "policy_allowed"),
-        "{events:?}"
-    );
-    rig.manager.plugins().shutdown().await;
-}
-
-#[tokio::test]
-async fn a_plugins_work_calls_are_refused_as_their_params_and_policy_say() {
-    let rig = rig("ledger-refused", vec![], shipped_with(""));
-    // The origin is the node's to say, and bad params are params.
-    for params in [
-        json!({ "title": "x", "origin_plugin": "someone-else" }),
-        json!({ "title": " " }),
-        json!({ "body": "no title" }),
-        json!({ "title": "x", "colour": "red" }),
-        json!({ "title": "x", "origin_ref": "r".repeat(257) }),
-        json!({ "title": "x", "priority": "Whenever" }),
-        json!({ "title": "x", "priority": true }),
-        json!({ "title": "x", "project": "no-such-project" }),
-    ] {
-        let out = rig.node("work/create", params.clone()).await;
-        assert_eq!(error(&out)["code"], -32602, "{params}: {out}");
-    }
-    let out = rig.node("work/list", json!({ "origin": "everyone" })).await;
-    assert_eq!(error(&out)["code"], -32602, "{out}");
-    let out = rig.node("work/show", json!({ "id": "nothing" })).await;
-    assert_eq!(error(&out)["code"], -32602, "{out}");
-    assert!(rig
-        .store
-        .work_status("ledger-refused", None)
-        .unwrap()
-        .is_empty());
-
-    // A manifest that does not name the method is not answered.
-    let out = rig
-        .node_as("modest", "work/create", json!({ "title": "x" }), json!({}))
-        .await;
-    assert_eq!(error(&out)["code"], -32601, "{out}");
-    rig.manager.plugins().shutdown().await;
-
-    // A bundle rule denying it for this plugin refuses it.
-    let rig = rig_with(
-        "ledger-denied",
-        vec![],
-        shipped_with(
-            "[[rule]]\nid = \"no-caller-work\"\nverdict = \"deny\"\nreason = \"Not this one.\"\nkinds = [\"tool\"]\nmatches = [\"work_create\"]\n",
-        ),
-    );
-    let out = rig.node("work/create", json!({ "title": "x" })).await;
-    assert_eq!(error(&out)["code"], tracon::plugin::host::REFUSED);
-    assert_eq!(error(&out)["data"]["decision"], "denied", "{out}");
-    assert!(error(&out)["message"]
-        .as_str()
-        .unwrap()
-        .contains("no-caller-work"));
-    assert!(rig
-        .store
-        .work_status("ledger-denied", None)
-        .unwrap()
-        .is_empty());
-    rig.manager.plugins().shutdown().await;
-
-    // One no rule allows is asked, and a plugin's call is never held.
-    let rig = rig_with("ledger-asked", vec![], allowing(&["caller__node"]));
-    let out = rig.node("work/create", json!({ "title": "x" })).await;
-    assert_eq!(error(&out)["code"], tracon::plugin::host::REFUSED);
-    assert_eq!(error(&out)["data"]["decision"], "asked", "{out}");
-    assert!(rig
-        .store
-        .work_status("ledger-asked", None)
-        .unwrap()
-        .is_empty());
-    assert!(rig
-        .store
-        .approvals_of_session("ledger-asked")
-        .unwrap()
-        .is_empty());
-    rig.manager.plugins().shutdown().await;
-
-    // An allow scoped to another plugin by the `plugin` argument does not
-    // allow this one.
-    let rig = rig_with("ledger-scoped", vec![], {
-        let mut p: Policy = toml::from_str(
-            r#"
-                version = 9
-                [[rule]]
-                id = "test-allow"
-                verdict = "allow"
-                reason = "Under test."
-                kinds = ["tool"]
-                matches = ["caller__node"]
-                [[rule]]
-                id = "workboard-ledger"
-                verdict = "allow"
-                reason = "Only workboard."
-                kinds = ["tool"]
-                matches = ["work_create"]
-                args = { plugin = ["workboard"] }
-                "#,
-        )
-        .unwrap();
-        p.trusted = true;
-        p
-    });
-    let out = rig.node("work/create", json!({ "title": "x" })).await;
-    assert_eq!(error(&out)["data"]["decision"], "asked", "{out}");
-    rig.manager.plugins().shutdown().await;
-}
-
-/// One `events/subscribe` call by `plugin`'s fake: its result.
-async fn events_as(rig: &Rig, plugin: &str, cursor: Value, wait: u64) -> Value {
-    let out = rig
-        .node_as(
-            plugin,
-            "events/subscribe",
-            json!({ "topics": ["work"], "cursor": cursor, "wait_secs": wait }),
-            json!({}),
-        )
-        .await;
-    result(&out).clone()
-}
-
-#[tokio::test]
-async fn a_plugin_follows_the_work_items_it_created_through_their_life() {
-    let rig = rig("follow", vec![], shipped_with(""));
-    let start = events_as(&rig, "caller", Value::Null, 0).await;
-    assert_eq!(start["still_waiting"], true, "{start}");
-    assert_eq!(start["events"], json!([]));
-    let cursor = start["cursor"].clone();
-
-    let out = rig
-        .node(
-            "work/create",
-            json!({ "title": "Follow me", "origin_ref": "task:1" }),
-        )
-        .await;
-    let id = result(&out)["id"].as_str().unwrap().to_string();
-    let got = events_as(&rig, "caller", cursor.clone(), 5).await;
-    assert_eq!(got["still_waiting"], false, "{got}");
-    let events = got["events"].as_array().unwrap();
-    assert_eq!(events.len(), 1, "{got}");
-    assert_eq!(events[0]["topic"], "work");
-    assert_eq!(events[0]["kind"], "created");
-    assert_eq!(events[0]["id"], id.as_str());
-    assert_eq!(events[0]["item"]["title"], "Follow me");
-    assert_eq!(events[0]["item"]["origin"]["ref"], "task:1");
-    let cursor = got["cursor"].clone();
-    // Read up to date: nothing more, and the same cursor back.
-    let idle = events_as(&rig, "caller", cursor.clone(), 0).await;
-    assert_eq!(idle["still_waiting"], true);
-    assert_eq!(idle["cursor"], cursor);
-
-    // A session claims it: a waiting call wakes on it.
-    let waiting = {
-        let tools = rig.tools.clone();
-        let ctx = rig.ctx.clone();
-        let cursor = cursor.clone();
-        tokio::spawn(async move {
-            tools
-                .handle(
-                    &ctx,
-                    &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
-                        "name": "caller__node",
-                        "arguments": { "method": "events/subscribe", "params": {
-                            "topics": ["work"], "cursor": cursor, "wait_secs": 20,
-                        } },
-                    }}),
-                )
-                .await
-        })
-    };
-    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-    let mut session = support::rows::session_row("follow-s1", rig.manager.node_id(), "follow");
-    session.work_item_id = Some(id.clone());
-    rig.store.insert_session(&session).unwrap();
-    let out = tokio::time::timeout(std::time::Duration::from_secs(10), waiting)
-        .await
-        .expect("the wait ends on the claim")
-        .unwrap()
-        .unwrap();
-    let out: Value =
-        serde_json::from_str(out["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
-    let got = result(&out).clone();
-    assert_eq!(got["events"][0]["kind"], "updated", "{got}");
-    assert_eq!(got["events"][0]["item"]["holder"], "follow-s1");
-    let cursor = got["cursor"].clone();
-
-    // Published, then the merge closes it: changes since the cursor
-    // collapse into one event for the item, as it stands now.
-    let site = rig.manager.node_id().to_string();
-    tracon::corpus::work::record_published(
-        &rig.store,
-        rig.manager.bus(),
-        &site,
-        &id,
-        "https://forge.example/pr/1",
-        "c1",
-    )
-    .unwrap();
-    let got = events_as(&rig, "caller", cursor.clone(), 5).await;
-    assert_eq!(got["events"][0]["kind"], "updated");
-    assert_eq!(got["events"][0]["item"]["change"]["state"], "published");
-    let cursor = got["cursor"].clone();
-    tracon::corpus::work::record_change_state(
-        &rig.store,
-        rig.manager.bus(),
-        &site,
-        &id,
-        "c1",
-        "merged",
-    )
-    .unwrap();
-    tracon::corpus::work::close(&rig.store, rig.manager.bus(), &site, &id, None).unwrap();
-    let got = events_as(&rig, "caller", cursor.clone(), 5).await;
-    let events = got["events"].as_array().unwrap();
-    assert_eq!(events.len(), 1, "{got}");
-    assert_eq!(events[0]["kind"], "updated");
-    assert_eq!(events[0]["item"]["state"], "closed");
-    assert_eq!(events[0]["item"]["change"]["state"], "merged");
-    let cursor = got["cursor"].clone();
-
-    // A peer's change is delivered too: an item another site created for
-    // this plugin, applied here.
-    let peer = Store::open_in_memory().unwrap();
-    let peer_bus = Bus::new();
-    let theirs = tracon::corpus::work::create(
-        &peer,
-        &peer_bus,
-        "peer-site",
-        tracon::corpus::work::NewWork {
-            channel: "follow".into(),
-            project_id: None,
-            title: "From the peer".into(),
-            body: String::new(),
-            deps: vec![],
-            priority: 2,
-            discovered_from: None,
-            discovered_by_session: None,
-            discovered_by_lane: None,
-            origin_plugin: Some("caller".into()),
-            origin_ref: None,
-        },
-    )
-    .unwrap();
-    let changes = peer
-        .changes_of_site_after("peer-site", "follow", 0, 100)
-        .unwrap();
-    rig.store
-        .apply_changes("peer-site", "follow", &changes)
-        .unwrap();
-    let got = events_as(&rig, "caller", cursor.clone(), 5).await;
-    assert_eq!(got["events"][0]["id"], theirs.id.as_str(), "{got}");
-    assert_eq!(got["events"][0]["kind"], "created");
-    let cursor = got["cursor"].clone();
-
-    // Deleted: an event with no item.
-    tracon::corpus::work::remove(&rig.store, rig.manager.bus(), &site, &theirs.id).unwrap();
-    let got = events_as(&rig, "caller", cursor.clone(), 5).await;
-    assert_eq!(got["events"][0]["kind"], "deleted", "{got}");
-    assert_eq!(got["events"][0]["item"], Value::Null);
-
-    // A saved cursor resumes without gaps, as a restarted plugin would.
-    let replay = events_as(&rig, "caller", start["cursor"].clone(), 0).await;
-    let ids: Vec<&str> = replay["events"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|e| e["id"].as_str().unwrap())
-        .collect();
-    assert_eq!(ids, vec![id.as_str(), theirs.id.as_str()], "{replay}");
-    rig.manager.plugins().shutdown().await;
-}
-
-#[tokio::test]
-async fn a_plugin_hears_only_of_its_own_items_and_a_lost_cursor_is_expired() {
-    let rig = rig("follow-own", vec![], shipped_with(""));
-    let start = events_as(&rig, "caller", Value::Null, 0).await;
-    // Another plugin's item, another channel's, and the operator's.
-    let site = rig.manager.node_id().to_string();
-    for (channel, origin) in [
-        ("follow-own", Some("modest")),
-        ("elsewhere", Some("caller")),
-        ("follow-own", None),
-    ] {
-        tracon::corpus::work::create(
-            &rig.store,
-            rig.manager.bus(),
-            &site,
-            tracon::corpus::work::NewWork {
-                channel: channel.into(),
-                project_id: None,
-                title: "Not yours".into(),
-                body: String::new(),
-                deps: vec![],
-                priority: 2,
-                discovered_from: None,
-                discovered_by_session: None,
-                discovered_by_lane: None,
-                origin_plugin: origin.map(str::to_string),
-                origin_ref: None,
-            },
-        )
-        .unwrap();
-    }
-    let got = events_as(&rig, "caller", start["cursor"].clone(), 1).await;
-    assert_eq!(got["events"], json!([]), "{got}");
-    assert_eq!(got["still_waiting"], true);
-
-    // A cursor from another node, one past the feed, and a pruned one.
-    for cursor in ["someone-else.1", "nonsense"] {
-        let out = rig
-            .node(
-                "events/subscribe",
-                json!({ "topics": ["work"], "cursor": cursor }),
-            )
-            .await;
-        assert_eq!(error(&out)["code"], -32602, "{out}");
-        assert_eq!(error(&out)["data"]["reason"], "cursor_expired", "{out}");
-    }
-    let tag = start["cursor"]
-        .as_str()
-        .unwrap()
-        .split_once('.')
-        .unwrap()
-        .0
-        .to_string();
-    let out = rig
-        .node(
-            "events/subscribe",
-            json!({ "topics": ["work"], "cursor": format!("{tag}.999999") }),
-        )
-        .await;
-    assert_eq!(error(&out)["data"]["reason"], "cursor_expired", "{out}");
-    let out = rig.node("work/create", json!({ "title": "Mine" })).await;
-    result(&out);
-    rig.store
-        .prune_plugin_work_events(tracon::store::now_ms() + 1)
-        .unwrap();
-    let out = rig
-        .node(
-            "events/subscribe",
-            json!({ "topics": ["work"], "cursor": start["cursor"] }),
-        )
-        .await;
-    assert_eq!(error(&out)["data"]["reason"], "cursor_expired", "{out}");
-    // Subscribing afresh works.
-    let fresh = events_as(&rig, "caller", Value::Null, 0).await;
-    assert_eq!(fresh["still_waiting"], true);
-
-    // Unknown topics are params; the manifest must name the method.
-    let out = rig
-        .node("events/subscribe", json!({ "topics": ["reviews"] }))
-        .await;
-    assert_eq!(error(&out)["code"], -32602, "{out}");
-    let out = rig
-        .node_as(
-            "modest",
-            "events/subscribe",
-            json!({ "topics": ["work"] }),
-            json!({}),
-        )
-        .await;
-    assert_eq!(error(&out)["code"], -32601, "{out}");
-    rig.manager.plugins().shutdown().await;
-
-    // A bundle rule denying it refuses it.
-    let rig = rig_with(
-        "follow-denied",
-        vec![],
-        shipped_with(
-            "[[rule]]\nid = \"no-events\"\nverdict = \"deny\"\nreason = \"Not this one.\"\nkinds = [\"tool\"]\nmatches = [\"events_subscribe\"]\n",
-        ),
-    );
-    let out = rig
-        .node("events/subscribe", json!({ "topics": ["work"] }))
-        .await;
-    assert_eq!(error(&out)["code"], tracon::plugin::host::REFUSED);
-    assert_eq!(error(&out)["data"]["decision"], "denied", "{out}");
-    rig.manager.plugins().shutdown().await;
 }
 
 /// The status of held call `id`, waiting up to 10 seconds for it to settle.
@@ -1478,64 +1011,7 @@ async fn settled_now(rig: &Rig, id: &str) -> Value {
 }
 
 #[tokio::test]
-async fn a_held_node_method_runs_once_allowed_and_hold_never_turns_a_denial_into_a_card() {
-    // No rule allows work_create here, so it is asked.
-    let rig = rig("held-work", vec![], allowing(&["caller__node"]));
-    let out = rig
-        .node_as(
-            "caller",
-            "work/create",
-            json!({ "title": "Held item", "origin_ref": "t-9", "hold": {} }),
-            json!({ "on_behalf": true }),
-        )
-        .await;
-    // `on_behalf` from the fake rides in params as the call's own context.
-    let id = result(&out)["approval_id"].as_str().unwrap().to_string();
-    let row = rig.store.get_approval(&id).unwrap().unwrap();
-    assert_eq!(row.tool, "work_create");
-    assert_eq!(
-        row.session_id.as_deref(),
-        Some("held-work"),
-        "the agent's session the plugin was serving waits on it too"
-    );
-    let args: Value = serde_json::from_str(&row.arguments).unwrap();
-    assert!(
-        args.get("hold").is_none() && args.get("on_behalf").is_none(),
-        "{args}"
-    );
-    assert!(rig.store.work_status("held-work", None).unwrap().is_empty());
-    rig.answer(&id, "allow_once", None, None).await.unwrap();
-    let done = settled(&rig, &id).await;
-    assert_eq!(done["state"], "approved", "{done}");
-    assert_eq!(done["result"]["title"], "Held item");
-    assert_eq!(done["result"]["origin"]["plugin"], "caller");
-    let items = rig.store.work_status("held-work", None).unwrap();
-    assert_eq!(items.len(), 1);
-    assert_eq!(items[0].item.origin_ref.as_deref(), Some("t-9"));
-
-    // Without hold, the same call is refused as before.
-    let out = rig.node("work/create", json!({ "title": "x" })).await;
-    assert_eq!(error(&out)["data"]["decision"], "asked", "{out}");
-    // on_behalf says whose a held call's card is, so only with hold.
-    let out = rig
-        .node_as(
-            "caller",
-            "work/create",
-            json!({ "title": "x" }),
-            json!({ "on_behalf": true }),
-        )
-        .await;
-    assert_eq!(error(&out)["code"], -32602, "{out}");
-    let out = rig
-        .node(
-            "work/create",
-            json!({ "title": "x", "hold": { "colour": 1 } }),
-        )
-        .await;
-    assert_eq!(error(&out)["code"], -32602, "{out}");
-    rig.manager.plugins().shutdown().await;
-
-    // Denied, with hold: refused, never carded.
+async fn holding_never_turns_a_denial_into_a_card() {
     let rig = rig_with(
         "held-denied",
         vec![PluginEntry {
@@ -1543,14 +1019,8 @@ async fn a_held_node_method_runs_once_allowed_and_hold_never_turns_a_denial_into
             deny: vec!["query".into()],
             ..Default::default()
         }],
-        shipped_with(
-            "[[rule]]\nid = \"no-work\"\nverdict = \"deny\"\nreason = \"No.\"\nkinds = [\"tool\"]\nmatches = [\"work_create\"]\n",
-        ),
+        shipped_with(""),
     );
-    let out = rig
-        .node("work/create", json!({ "title": "x", "hold": {} }))
-        .await;
-    assert_eq!(error(&out)["data"]["decision"], "denied", "{out}");
     let out = rig
         .node(
             "tools/call",
@@ -1626,10 +1096,6 @@ async fn the_node_socket_methods_keep_their_params_results_and_error_codes() {
         "approval/withdraw",
         "notify",
         "tools/call",
-        "work/create",
-        "work/show",
-        "work/list",
-        "events/subscribe",
     ];
     let offered: Vec<&str> = tracon::plugin::manifest::NODE_METHODS
         .iter()
@@ -1743,49 +1209,6 @@ async fn the_node_socket_methods_keep_their_params_results_and_error_codes() {
         .await;
     has("tools/call", result(&out), &[("content", &["array"])]);
 
-    // work/create: a title.
-    let out = rig.node("work/create", json!({ "title": "t" })).await;
-    let item = result(&out).clone();
-    has(
-        "work/create",
-        &item,
-        &[
-            ("id", &["string"]),
-            ("title", &["string"]),
-            ("origin", &["object"]),
-        ],
-    );
-    // work/show: an id.
-    let out = rig.node("work/show", json!({ "id": item["id"] })).await;
-    has(
-        "work/show",
-        result(&out),
-        &[("id", &["string"]), ("title", &["string"])],
-    );
-    // work/list: nothing required.
-    let out = rig.node("work/list", json!({})).await;
-    has(
-        "work/list",
-        result(&out),
-        &[("items", &["array"]), ("total", &["number"])],
-    );
-    // events/subscribe: topics.
-    let out = rig
-        .node(
-            "events/subscribe",
-            json!({ "topics": ["work"], "cursor": null, "wait_secs": 0 }),
-        )
-        .await;
-    has(
-        "events/subscribe",
-        result(&out),
-        &[
-            ("events", &["array"]),
-            ("cursor", &["string"]),
-            ("still_waiting", &["boolean"]),
-        ],
-    );
-
     // The guide's error codes, one case each.
     let out = rig
         .node_as(
@@ -1808,8 +1231,8 @@ async fn the_node_socket_methods_keep_their_params_results_and_error_codes() {
     assert_eq!(error(&out)["code"], -32601, "a method not named: {out}");
     let out = rig
         .node(
-            "work/create",
-            json!({ "title": "t", "origin_plugin": "other" }),
+            "approval/request",
+            json!({ "title": "t", "requester": "other" }),
         )
         .await;
     assert_eq!(
@@ -1837,5 +1260,37 @@ async fn the_node_socket_methods_keep_their_params_results_and_error_codes() {
         "the called tool errored: {out}"
     );
     assert_eq!(error(&out)["data"]["tool_error"], true, "{out}");
+    rig.manager.plugins().shutdown().await;
+}
+
+/// A plugin built for a node that kept tasks still names the methods it
+/// called on it: it installs and starts, its other calls are answered, and
+/// one of those is told where tasks went.
+#[tokio::test]
+async fn a_plugin_naming_the_retired_methods_still_runs_and_is_told_what_became_of_them() {
+    let rig = rig("retired", vec![], shipped_with(""));
+    for (method, params) in [
+        ("work/create", json!({ "title": "x" })),
+        ("work/show", json!({ "id": "it-1" })),
+        ("work/list", json!({})),
+        ("events/subscribe", json!({ "topics": ["work"] })),
+    ] {
+        let out = rig.node_as("dated", method, params, json!({})).await;
+        assert_eq!(error(&out)["code"], -32601, "{method}: {out}");
+        let said = error(&out)["message"].as_str().unwrap();
+        assert!(
+            said.contains(method) && said.contains("Workboard"),
+            "{said}"
+        );
+    }
+    let out = rig
+        .node_as(
+            "dated",
+            "notify",
+            json!({ "title": "t", "message": "m" }),
+            json!({}),
+        )
+        .await;
+    assert!(result(&out).is_object(), "{out}");
     rig.manager.plugins().shutdown().await;
 }

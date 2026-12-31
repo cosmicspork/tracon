@@ -13,7 +13,7 @@ struct Cli {
     /// Run the command on another node of the mesh, by name or id, through
     /// the node this CLI talks to: a read as any member may, a change with
     /// the operator's word for it. Only for commands that talk to
-    /// `tracon serve`. `session start`, `work start` and `schedule add`
+    /// `tracon serve`. `session start` and `schedule add`
     /// read it as the node the session runs on, which places it from here.
     #[arg(long, global = true, value_name = "NODE")]
     node: Option<String>,
@@ -104,7 +104,7 @@ enum Command {
     /// Memories on the running node's corpus (talks to `tracon serve`).
     #[command(subcommand)]
     Memory(MemoryCommand),
-    /// The work ledger: items, dependencies, ready work.
+    /// The tasks an older release stored on this node, read only.
     #[command(subcommand)]
     Work(WorkCommand),
     /// Names for records: what the interface and every node show in place of
@@ -486,9 +486,9 @@ enum DataCommand {
 
 #[derive(Subcommand)]
 enum SessionCommand {
-    /// Start a session from a prompt, with no work item: what the Composer
-    /// starts, from a terminal. The node decides as it does for the
-    /// Composer, and its refusal is printed as it words it.
+    /// Start a session from a prompt: what the Composer starts, from a
+    /// terminal. The node decides as it does for the Composer, and its refusal
+    /// is printed as it words it.
     Start {
         /// The first prompt; `-` reads it from stdin.
         prompt: String,
@@ -510,8 +510,8 @@ enum SessionCommand {
         /// Unset: the node's `[harness] id`.
         #[arg(long)]
         harness: Option<String>,
-        /// A plan session needs a work item, so the node refuses one here
-        /// in its own words; use `tracon work start` for that.
+        /// `plan` writes a plan and no code; an execute session carries it
+        /// out.
         #[arg(long, value_parser = ["plan", "execute"], default_value = "execute")]
         phase: String,
         /// The session's token budget. Unset: the node's default.
@@ -522,8 +522,7 @@ enum SessionCommand {
         #[arg(long)]
         node: Option<String>,
         /// The runtime the session executes on, of those its node offers.
-        /// Unset: the node's
-        /// placement rules decide. A runtime the node cannot use for it
+        /// Unset: the node's placement rules decide. A runtime the node cannot use for it
         /// refuses the start, with why.
         #[arg(long, value_name = "RUNTIME", value_parser = runtime_names())]
         runs_on: Option<String>,
@@ -572,7 +571,7 @@ enum SessionCommand {
     },
     /// Fork a session: a new session from its branch and context, on a
     /// branch of its own, here or on another node of its channel, while the
-    /// session itself keeps running with its own task.
+    /// session itself keeps running.
     ///
     /// The fork opens knowing it is a fork of the session at its head
     /// commit, with your note. It names its source, and the source records
@@ -595,12 +594,6 @@ enum SessionCommand {
         /// Its token budget. Defaults to the source's.
         #[arg(long)]
         budget: Option<i64>,
-        /// An existing task for the fork (the source keeps its own).
-        #[arg(long, conflicts_with = "new_task")]
-        task: Option<String>,
-        /// Make a new task with this title for the fork.
-        #[arg(long)]
-        new_task: Option<String>,
         /// The runtime the fork executes on, of those its node offers.
         /// Unset: the node's
         /// placement rules decide. A runtime the node cannot use for it
@@ -671,145 +664,9 @@ enum AuthCommand {
 
 #[derive(Subcommand)]
 enum WorkCommand {
-    /// Add an item.
-    Add {
-        title: String,
-        #[arg(long, default_value = "personal")]
-        channel: String,
-        #[arg(long)]
-        project: Option<String>,
-        #[arg(long, default_value = "")]
-        body: String,
-        /// Items this one waits on, comma-separated ids (prefixes are fine).
-        #[arg(long, value_delimiter = ',')]
-        dep: Vec<String>,
-        /// A level's name or a number; higher runs first. Unset: the
-        /// node's `[work] default_priority`.
-        #[arg(long)]
-        priority: Option<String>,
-    },
-    /// List the ledger with derived readiness, in the ready order.
-    Ls {
-        #[arg(long, default_value = "personal")]
-        channel: String,
-        /// A project's name or id, or `none`.
-        #[arg(long)]
-        project: Option<String>,
-        /// ready | blocked | in_session | published | open | closed
-        #[arg(long)]
-        state: Option<String>,
-        /// Words every item must contain in its title or body.
-        #[arg(long)]
-        query: Option<String>,
-    },
-    /// Change an item: only the fields given change.
-    Edit {
-        id: String,
-        #[arg(long, default_value = "personal")]
-        channel: String,
-        #[arg(long)]
-        title: Option<String>,
-        #[arg(long, conflicts_with = "body_file")]
-        body: Option<String>,
-        /// Read the body from a file, or `-` for stdin.
-        #[arg(long)]
-        body_file: Option<std::path::PathBuf>,
-        /// A level's name or a number; higher runs first.
-        #[arg(long)]
-        priority: Option<String>,
-        /// A project's name or id, or `none` to clear it.
-        #[arg(long)]
-        project: Option<String>,
-    },
-    /// Ready work: what a session may pick, in order.
-    Ready {
-        #[arg(long, default_value = "personal")]
-        channel: String,
-        #[arg(long)]
-        project: Option<String>,
-    },
-    /// Print every item of every channel, closed ones included, as one JSON
-    /// object a line.
+    /// Print every task of every channel, closed ones included, as one JSON
+    /// object a line, to import into Workboard.
     Export,
-    /// Show one item, its sessions, and what was discovered from it.
-    /// Ids here and below may be a unique prefix or the `task-…` name `ls` prints.
-    Show {
-        id: String,
-        #[arg(long, default_value = "personal")]
-        channel: String,
-    },
-    /// Close an item; a session holding it ends at its next turn end.
-    Close {
-        id: String,
-        #[arg(long, default_value = "personal")]
-        channel: String,
-    },
-    /// Add a dependency: `dep <id> --on <id>`.
-    Dep {
-        id: String,
-        #[arg(long)]
-        on: String,
-        #[arg(long, default_value = "personal")]
-        channel: String,
-    },
-    /// Delete an item.
-    Rm {
-        id: String,
-        #[arg(long, default_value = "personal")]
-        channel: String,
-    },
-    /// Start a plan or execute session on an item, here or on a peer: what
-    /// the Composer does, from a terminal. The session starts in the item's
-    /// project repository; the node still refuses an item that is not ready,
-    /// is held by another session, or (for execute) has no plan.
-    Start {
-        id: String,
-        #[arg(long, default_value = "personal")]
-        channel: String,
-        /// Unset: `plan` when the item has no plan document yet, else
-        /// `execute`.
-        #[arg(long, value_parser = ["plan", "execute"])]
-        phase: Option<String>,
-        /// A node's name, a unique prefix of its id, or `self`. Unset: the
-        /// node this command talks to.
-        #[arg(long)]
-        node: Option<String>,
-        /// The runtime the session executes on, of those its node offers.
-        /// Unset: the node's
-        /// placement rules decide. A runtime the node cannot use for it
-        /// refuses the start, with why.
-        #[arg(long, value_name = "RUNTIME", value_parser = runtime_names())]
-        runs_on: Option<String>,
-        /// Unset: the branch of the item's latest session, so execute
-        /// carries on where the plan left off; with none, the node names a
-        /// new `feat/tracon-…` branch.
-        #[arg(long)]
-        branch: Option<String>,
-        /// The forge branch a new branch starts from instead of the default.
-        #[arg(long)]
-        base: Option<String>,
-        /// `provider/model`. Unset: the channel's binding for the phase.
-        #[arg(long)]
-        model: Option<String>,
-        /// Unset: the node's `[harness] id`.
-        #[arg(long)]
-        harness: Option<String>,
-        /// The session's token budget. Unset: the node's default.
-        #[arg(long, value_name = "TOKENS")]
-        budget: Option<i64>,
-        /// The forge URL to start in. Unset: the item's project's remote.
-        #[arg(long, value_name = "URL")]
-        repo: Option<String>,
-        /// Print the session row the node returned.
-        #[arg(long)]
-        json: bool,
-        /// The id this start is sent with. Unset: a new one. Give the one an
-        /// earlier start printed when its node did not answer in time: the
-        /// node answers with the session that start made, if it made one,
-        /// instead of starting a second.
-        #[arg(long, value_name = "ID")]
-        request_id: Option<String>,
-    },
 }
 
 #[derive(Subcommand)]
@@ -1144,13 +1001,12 @@ async fn main() -> Result<()> {
         ) {
             anyhow::bail!("--node is for commands that talk to tracon serve; this one runs on this machine itself");
         }
-        // `session start`, `work start` and `schedule add` name the node a
+        // `session start` and `schedule add` name the node a
         // session runs on with `--node` of their own, which places it from
         // this node as before; the flag is theirs, not a peer to send them to.
         let own = matches!(
             command,
             Command::Session(SessionCommand::Start { .. })
-                | Command::Work(WorkCommand::Start { .. })
                 | Command::Schedule(cli_schedule::ScheduleCommand::Add { .. })
         );
         if !own {
@@ -3876,8 +3732,6 @@ async fn session_command(cmd: SessionCommand) -> Result<()> {
             note,
             model,
             budget,
-            task,
-            new_task,
             runs_on,
             send_transcript,
         } => {
@@ -3902,8 +3756,6 @@ async fn session_command(cmd: SessionCommand) -> Result<()> {
                     "note": note,
                     "model": model,
                     "budget_tokens": budget,
-                    "work_item_id": task,
-                    "new_item": new_task.map(|title| serde_json::json!({ "title": title })),
                     "execute_on": runs_on,
                     "send_transcript": send_transcript,
                 })),
@@ -3922,10 +3774,6 @@ async fn session_command(cmd: SessionCommand) -> Result<()> {
                     "  model        {}",
                     v["session"]["model"].as_str().unwrap_or("")
                 );
-                println!(
-                    "  task         {}",
-                    v["work_item_id"].as_str().unwrap_or("none")
-                );
             } else {
                 println!(
                     "fork of {id} at {head} on {} queued for {}",
@@ -3936,7 +3784,7 @@ async fn session_command(cmd: SessionCommand) -> Result<()> {
                 println!("\nIt starts on that node once the package arrives.");
             }
             println!(
-                "\nThe source keeps running with its own task; the fork opens knowing it is a \
+                "\nThe source keeps running; the fork opens knowing it is a \
                  fork, with your note."
             );
             Ok(())
@@ -5024,55 +4872,6 @@ async fn doc_command(cmd: DocCommand) -> Result<()> {
     Ok(())
 }
 
-/// Resolve an id prefix, or a task's generated name as listings print it,
-/// against the channel's ledger.
-async fn work_resolve(channel: &str, prefix: &str) -> Result<String> {
-    use reqwest::Method;
-    if prefix.len() == 64 {
-        return Ok(prefix.to_string());
-    }
-    if let Some(hit) = node_resolve(Some("task"), prefix, Some(channel)).await? {
-        return Ok(hit.id);
-    }
-    // A node that predates `/api/resolve`, or a prefix shorter than it
-    // resolves: the ledger, read here.
-    let v = node_call(
-        Method::GET,
-        &format!("/api/work?channel={channel}"),
-        None,
-        None,
-    )
-    .await?;
-    let items = v["items"].as_array().cloned().unwrap_or_default();
-    resolve_task(
-        items.iter().filter_map(|i| i["id"].as_str()),
-        prefix,
-        channel,
-    )
-}
-
-/// A task by a unique id prefix or by its generated name (`task-…`), which is
-/// how `tracon work` lists it. A generated name two tasks share lists both.
-fn resolve_task<'a>(
-    ids: impl Iterator<Item = &'a str>,
-    given: &str,
-    channel: &str,
-) -> Result<String> {
-    if !given.starts_with("task-") {
-        return resolve_prefix(ids, given, "work item", channel);
-    }
-    let hits: Vec<&str> = ids.filter(|id| tracon::names::task(id) == given).collect();
-    match hits.as_slice() {
-        [one] => Ok(one.to_string()),
-        [] => anyhow::bail!("no work item is named {given} on {channel}"),
-        many => anyhow::bail!(
-            "{given} names {} work items on {channel}: {}",
-            many.len(),
-            many.join(", ")
-        ),
-    }
-}
-
 /// A record the node resolved from what the operator typed.
 struct ResolvedRecord {
     kind: String,
@@ -5228,414 +5027,19 @@ fn resolve_prefix<'a>(
     }
 }
 
-/// The ledger's priority levels and the channel's project names, for
-/// printing and for reading what the operator typed.
-struct WorkNames {
-    levels: Vec<(String, i64)>,
-    projects: Vec<(String, String)>,
-    /// Each project's forge remote, by id, where it has one.
-    remotes: Vec<(String, String)>,
-}
-
-impl WorkNames {
-    async fn load(channel: &str) -> Result<Self> {
-        use reqwest::Method;
-        let node = node_call(Method::GET, "/api/node", None, None).await?;
-        let levels = node["work"]["priority_levels"]
-            .as_array()
-            .map(|a| {
-                a.iter()
-                    .filter_map(|l| Some((l["name"].as_str()?.to_string(), l["value"].as_i64()?)))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let v = node_call(
-            Method::GET,
-            &format!("/api/projects?channel={}", urlencode(channel)),
-            None,
-            None,
-        )
-        .await?;
-        let projects = v["projects"]
-            .as_array()
-            .map(|a| {
-                a.iter()
-                    .filter_map(|p| {
-                        Some((
-                            p["id"].as_str()?.to_string(),
-                            p["name"].as_str()?.to_string(),
-                        ))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let remotes = v["projects"]
-            .as_array()
-            .map(|a| {
-                a.iter()
-                    .filter_map(|p| {
-                        let id = p["id"].as_str()?;
-                        let url = p["remote_url"].as_str()?.trim();
-                        (!url.is_empty()).then(|| (id.to_string(), url.to_string()))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        Ok(Self {
-            levels,
-            projects,
-            remotes,
-        })
-    }
-
-    /// The project's forge remote, as the Composer's `projectRepo` reads it.
-    fn remote(&self, id: &str) -> Option<String> {
-        self.remotes
-            .iter()
-            .find(|(p, _)| p == id)
-            .map(|(_, url)| url.clone())
-    }
-
-    fn priority(&self, text: &str) -> Result<i64> {
-        let text = text.trim();
-        if let Some((_, v)) = self
-            .levels
-            .iter()
-            .find(|(n, _)| n.eq_ignore_ascii_case(text))
-        {
-            return Ok(*v);
-        }
-        text.parse().map_err(|_| {
-            let names: Vec<&str> = self.levels.iter().map(|(n, _)| n.as_str()).collect();
-            anyhow::anyhow!(
-                "priority {text:?} is not a number{}",
-                if names.is_empty() {
-                    String::new()
-                } else {
-                    format!(" or one of {}", names.join(", "))
-                }
-            )
-        })
-    }
-
-    fn priority_name(&self, value: i64) -> String {
-        self.levels
-            .iter()
-            .find(|(_, v)| *v == value)
-            .map(|(n, _)| n.clone())
-            .unwrap_or_else(|| value.to_string())
-    }
-
-    /// `None` for `none`; otherwise the project's id, by name, id or prefix.
-    fn project(&self, text: &str) -> Result<Option<String>> {
-        let text = text.trim();
-        if text.eq_ignore_ascii_case("none") {
-            return Ok(None);
-        }
-        let hits: Vec<&String> = self
-            .projects
-            .iter()
-            .filter(|(id, name)| {
-                id == text
-                    || name.eq_ignore_ascii_case(text)
-                    || (text.len() >= 6 && id.starts_with(text))
-            })
-            .map(|(id, _)| id)
-            .collect();
-        match hits.as_slice() {
-            [one] => Ok(Some((*one).clone())),
-            [] => {
-                let names: Vec<&str> = self.projects.iter().map(|(_, n)| n.as_str()).collect();
-                if names.is_empty() {
-                    anyhow::bail!("no project {text:?}: none is known on this channel yet")
-                }
-                anyhow::bail!("no project {text:?}; known: {}", names.join(", "))
-            }
-            _ => anyhow::bail!("{text:?} names more than one project; give its id"),
-        }
-    }
-
-    fn project_name(&self, id: &str) -> String {
-        self.projects
-            .iter()
-            .find(|(p, _)| p == id)
-            .map(|(_, n)| n.clone())
-            .unwrap_or_else(|| id[..8.min(id.len())].to_string())
-    }
-}
-
-fn urlencode(s: &str) -> String {
-    s.bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                (b as char).to_string()
-            }
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
-}
-
-fn work_line(i: &serde_json::Value, names: &WorkNames) -> String {
-    let id = i["id"].as_str().unwrap_or("");
-    let state = match i["readiness"]["state"].as_str().unwrap_or("") {
-        "ready" if i["session_id"].is_string() => "in session".to_string(),
-        "blocked" => {
-            let by: Vec<String> = i["readiness"]["by"]
-                .as_array()
-                .map(|a| {
-                    a.iter()
-                        .map(|b| match b["kind"].as_str() {
-                            Some("cycle") => "cycle".to_string(),
-                            _ => tracon::names::task(b["id"].as_str().unwrap_or("?")),
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            format!("blocked by {}", by.join(","))
-        }
-        other => other.to_string(),
-    };
-    let project = i["project_id"]
-        .as_str()
-        .map(|p| format!("  [{}]", names.project_name(p)))
-        .unwrap_or_default();
-    format!(
-        "{:<26} {:<9} {:<24} {}{project}",
-        tracon::names::task(id),
-        names.priority_name(i["priority"].as_i64().unwrap_or(0)),
-        state,
-        i["title"].as_str().unwrap_or("")
-    )
-}
-
 async fn work_command(cmd: WorkCommand) -> Result<()> {
-    use reqwest::Method;
-    use serde_json::json;
-    match cmd {
-        WorkCommand::Add {
-            title,
-            channel,
-            project,
-            body,
-            dep,
-            priority,
-        } => {
-            let mut deps = Vec::new();
-            for d in dep.iter().filter(|d| !d.trim().is_empty()) {
-                deps.push(work_resolve(&channel, d.trim()).await?);
-            }
-            let names = WorkNames::load(&channel).await?;
-            let project = match project {
-                Some(p) => names.project(&p)?,
-                None => None,
-            };
-            let priority = priority.map(|p| names.priority(&p)).transpose()?;
-            let v = node_call(
-                Method::POST,
-                "/api/work",
-                Some(json!({
-                    "channel": channel, "project_id": project, "title": title, "body": body,
-                    "deps": deps, "priority": priority,
-                })),
-                None,
-            )
-            .await?;
-            println!("{}", v["id"].as_str().unwrap_or(""));
-            Ok(())
-        }
-        WorkCommand::Ls {
-            channel,
-            project,
-            state,
-            query,
-        } => {
-            let names = WorkNames::load(&channel).await?;
-            let mut q = format!("/api/work?channel={}", urlencode(&channel));
-            if let Some(p) = project {
-                let id = names.project(&p)?.unwrap_or_else(|| "none".into());
-                q.push_str(&format!("&project_id={id}"));
-            }
-            if let Some(s) = state {
-                q.push_str(&format!("&state={}", urlencode(&s)));
-            }
-            if let Some(words) = query {
-                q.push_str(&format!("&q={}", urlencode(&words)));
-            }
-            let v = node_call(Method::GET, &q, None, None).await?;
-            for i in v["items"].as_array().cloned().unwrap_or_default() {
-                println!("{}", work_line(&i, &names));
-            }
-            Ok(())
-        }
-        WorkCommand::Export => {
-            use std::io::Write;
-            let v = node_call(Method::GET, "/api/work/export", None, None).await?;
-            let items = v["items"]
-                .as_array()
-                .ok_or_else(|| anyhow::anyhow!("the node did not answer with its items"))?;
-            let mut out = std::io::stdout().lock();
-            for item in items {
-                writeln!(out, "{item}")?;
-            }
-            out.flush()?;
-            Ok(())
-        }
-        WorkCommand::Ready { channel, project } => {
-            let names = WorkNames::load(&channel).await?;
-            let mut q = format!("/api/work/ready?channel={}", urlencode(&channel));
-            if let Some(p) = project {
-                if let Some(id) = names.project(&p)? {
-                    q.push_str(&format!("&project_id={id}"));
-                }
-            }
-            let v = node_call(Method::GET, &q, None, None).await?;
-            for i in v["items"].as_array().cloned().unwrap_or_default() {
-                println!("{}", work_line(&i, &names));
-            }
-            Ok(())
-        }
-        WorkCommand::Edit {
-            id,
-            channel,
-            title,
-            body,
-            body_file,
-            priority,
-            project,
-        } => {
-            let id = work_resolve(&channel, &id).await?;
-            let names = WorkNames::load(&channel).await?;
-            let mut patch = serde_json::Map::new();
-            if let Some(t) = title {
-                patch.insert("title".into(), json!(t));
-            }
-            let body = match body_file {
-                Some(path) if path.as_os_str() == "-" => {
-                    let mut text = String::new();
-                    std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)?;
-                    Some(text)
-                }
-                Some(path) => Some(std::fs::read_to_string(&path)?),
-                None => body,
-            };
-            if let Some(b) = body {
-                patch.insert("body".into(), json!(b));
-            }
-            if let Some(p) = priority {
-                patch.insert("priority".into(), json!(names.priority(&p)?));
-            }
-            if let Some(p) = project {
-                patch.insert("project_id".into(), json!(names.project(&p)?));
-            }
-            if patch.is_empty() {
-                anyhow::bail!("nothing to change: give --title, --body, --priority or --project");
-            }
-            node_call(
-                Method::PUT,
-                &format!("/api/work/{id}"),
-                Some(serde_json::Value::Object(patch)),
-                None,
-            )
-            .await?;
-            let v = node_call(Method::GET, &format!("/api/work/{id}"), None, None).await?;
-            println!("{}", work_line(&v["item"], &names));
-            Ok(())
-        }
-        WorkCommand::Show { id, channel } => {
-            let id = work_resolve(&channel, &id).await?;
-            let v = node_call(Method::GET, &format!("/api/work/{id}"), None, None).await?;
-            println!("{}", serde_json::to_string_pretty(&v)?);
-            Ok(())
-        }
-        WorkCommand::Close { id, channel } => {
-            let id = work_resolve(&channel, &id).await?;
-            let v = node_call(
-                Method::PUT,
-                &format!("/api/work/{id}"),
-                Some(json!({ "state": "closed" })),
-                None,
-            )
-            .await?;
-            println!(
-                "closed {}",
-                tracon::names::task(v["id"].as_str().unwrap_or(&id))
-            );
-            Ok(())
-        }
-        WorkCommand::Dep { id, on, channel } => {
-            let id = work_resolve(&channel, &id).await?;
-            let on = work_resolve(&channel, &on).await?;
-            let cur = node_call(Method::GET, &format!("/api/work/{id}"), None, None).await?;
-            let mut deps: Vec<String> = cur["item"]["deps"]
-                .as_array()
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|d| d.as_str().map(str::to_string))
-                        .collect()
-                })
-                .unwrap_or_default();
-            deps.push(on);
-            node_call(
-                Method::PUT,
-                &format!("/api/work/{id}"),
-                Some(json!({ "deps": deps })),
-                None,
-            )
-            .await?;
-            println!("ok");
-            Ok(())
-        }
-        WorkCommand::Rm { id, channel } => {
-            let id = work_resolve(&channel, &id).await?;
-            node_call(Method::DELETE, &format!("/api/work/{id}"), None, None).await?;
-            println!("removed {}", tracon::names::task(&id));
-            Ok(())
-        }
-        WorkCommand::Start {
-            id,
-            channel,
-            phase,
-            node,
-            runs_on,
-            branch,
-            base,
-            model,
-            harness,
-            budget,
-            repo,
-            json,
-            request_id,
-        } => {
-            work_start(WorkStart {
-                id,
-                channel,
-                phase,
-                node,
-                runs_on,
-                branch,
-                base,
-                model,
-                harness,
-                budget,
-                repo,
-                json,
-                request_id,
-            })
-            .await
-        }
+    use std::io::Write;
+    let WorkCommand::Export = cmd;
+    let v = node_call(reqwest::Method::GET, "/api/work/export", None, None).await?;
+    let items = v["items"]
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("the node did not answer with its tasks"))?;
+    let mut out = std::io::stdout().lock();
+    for item in items {
+        writeln!(out, "{item}")?;
     }
-}
-
-/// The branch of an item's most recent session, from `GET /api/work/{id}`'s
-/// `sessions`.
-fn latest_branch(sessions: &serde_json::Value) -> Option<String> {
-    sessions
-        .as_array()?
-        .iter()
-        .filter(|s| s["branch"].as_str().is_some_and(|b| !b.is_empty()))
-        .max_by_key(|s| s["created_ms"].as_i64().unwrap_or(0))
-        .and_then(|s| s["branch"].as_str())
-        .map(str::to_string)
+    out.flush()?;
+    Ok(())
 }
 
 /// A node from `GET /api/nodes` by `self`, its name or its generated
@@ -5687,158 +5091,6 @@ fn resolve_node<'a>(nodes: &'a [serde_json::Value], text: &str) -> Result<&'a se
 fn node_label(n: &serde_json::Value) -> String {
     let id = n["id"].as_str().unwrap_or("");
     tracon::names::node(id, n["name"].as_str().filter(|m| !m.is_empty()))
-}
-
-/// What `tracon work start` was given.
-struct WorkStart {
-    id: String,
-    channel: String,
-    phase: Option<String>,
-    node: Option<String>,
-    runs_on: Option<String>,
-    branch: Option<String>,
-    base: Option<String>,
-    model: Option<String>,
-    harness: Option<String>,
-    budget: Option<i64>,
-    repo: Option<String>,
-    json: bool,
-    request_id: Option<String>,
-}
-
-/// A thin client over `POST /api/sessions`, resolving what the Composer
-/// resolves: the repository from the item's project, the phase from whether
-/// a plan exists, the branch from the item's latest session, and the node by
-/// name. Readiness, the plan requirement and the model are the node's to
-/// decide; its refusal is printed as it comes back.
-async fn work_start(a: WorkStart) -> Result<()> {
-    use reqwest::Method;
-    use serde_json::json;
-    let id = work_resolve(&a.channel, &a.id).await?;
-    let v = node_call(Method::GET, &format!("/api/work/{id}"), None, None).await?;
-    let item = &v["item"];
-    if item.is_null() {
-        anyhow::bail!("no work item {id}");
-    }
-    let channel = item["channel"].as_str().unwrap_or(&a.channel).to_string();
-
-    let repo = match a.repo.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
-        Some(r) => r.to_string(),
-        None => {
-            let names = WorkNames::load(&channel).await?;
-            match item["project_id"].as_str() {
-                None => anyhow::bail!(
-                    "{} has no project, so there is no repository to start in: give --repo <forge url>",
-                    tracon::names::task(&id)
-                ),
-                Some(p) => names.remote(p).ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "project {} has no forge remote: give --repo <forge url>",
-                        names.project_name(p)
-                    )
-                })?,
-            }
-        }
-    };
-
-    let (phase, phase_chosen) = match a.phase {
-        Some(p) => (p, false),
-        None => {
-            let planned = item["planned"].as_bool().unwrap_or(false);
-            (if planned { "execute" } else { "plan" }.to_string(), true)
-        }
-    };
-
-    let branch = a.branch.or_else(|| latest_branch(&v["sessions"]));
-
-    let nodes = node_call(Method::GET, "/api/nodes", None, None).await?;
-    let nodes = nodes.as_array().cloned().unwrap_or_default();
-    let target = match a.node.as_deref() {
-        Some(text) => {
-            let n = resolve_node(&nodes, text)?;
-            if n["is_self"] != true && n["reachable"] == false {
-                eprintln!(
-                    "warning: node {} is not reachable now; the node forwarding to it will say if it cannot",
-                    node_label(n)
-                );
-            }
-            n["id"].as_str().map(str::to_string)
-        }
-        None => None,
-    };
-
-    let mut body = json!({
-        "channel": channel,
-        "repo_path": repo,
-        "work_item_id": id,
-        "phase": phase,
-    });
-    let fields = [
-        ("branch", branch),
-        ("base", a.base),
-        ("model", a.model),
-        ("harness", a.harness),
-        ("node_id", target),
-        ("execute_on", a.runs_on),
-    ];
-    for (key, value) in fields {
-        if let Some(value) = value.filter(|v| !v.trim().is_empty()) {
-            body[key] = json!(value);
-        }
-    }
-    if let Some(b) = a.budget {
-        body["budget_tokens"] = json!(b);
-    }
-
-    let request_id = a
-        .request_id
-        .filter(|r| !r.trim().is_empty())
-        .unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
-    body["request_id"] = json!(request_id);
-    let row = post_start(&body, Some(&id), &channel, &request_id).await?;
-    if a.json {
-        println!("{}", serde_json::to_string_pretty(&row)?);
-        return Ok(());
-    }
-    let sid = row["id"].as_str().unwrap_or("?");
-    let on = row["node_id"].as_str().unwrap_or("");
-    let node_name = nodes
-        .iter()
-        .find(|n| n["id"] == on)
-        .map(node_label)
-        .unwrap_or_else(|| tracon::names::node(on, None));
-    println!("started {sid}");
-    println!(
-        "  task         {} {}",
-        tracon::names::task(&id),
-        item["title"].as_str().unwrap_or("")
-    );
-    println!("  node         {node_name}");
-    println!(
-        "  phase        {}{}",
-        row["phase"].as_str().unwrap_or(&phase),
-        if phase_chosen {
-            if phase == "plan" {
-                " (no plan yet)"
-            } else {
-                " (the task has a plan)"
-            }
-        } else {
-            ""
-        }
-    );
-    println!("  branch       {}", row["branch"].as_str().unwrap_or(""));
-    println!("  model        {}", row["model"].as_str().unwrap_or(""));
-    println!(
-        "  harness      {}",
-        row["harness_id"].as_str().unwrap_or("")
-    );
-    println!(
-        "  repository   {}",
-        row["repo_path"].as_str().unwrap_or(&repo)
-    );
-    println!("  open         {}/sessions/{sid}", node_url()?);
-    Ok(())
 }
 
 /// What `tracon session start` was given.
@@ -5908,10 +5160,10 @@ fn cwd_repo() -> std::result::Result<String, String> {
         .ok_or_else(|| format!("its remote {url} is not a GitHub or GitLab repository"))
 }
 
-/// A thin client over `POST /api/sessions` for a session with no work item:
-/// the repository from `--repo` or the current directory's remote, the node
-/// by name, and the prompt from the argument or stdin. Everything else is the
-/// node's to decide, and its refusal is printed as it comes back.
+/// A thin client over `POST /api/sessions`: the repository from `--repo` or
+/// the current directory's remote, the node by name, and the prompt from the
+/// argument or stdin. Everything else is the node's to decide, and its refusal
+/// is printed as it comes back.
 async fn session_start(a: SessionStart) -> Result<()> {
     use reqwest::Method;
     use serde_json::json;
@@ -5975,7 +5227,7 @@ async fn session_start(a: SessionStart) -> Result<()> {
     }
     let request_id = uuid::Uuid::now_v7().to_string();
     body["request_id"] = json!(request_id);
-    let row = match post_start(&body, None, &a.channel, &request_id).await {
+    let row = match post_start(&body, &a.channel, &request_id).await {
         Ok(row) => row,
         Err(e) if from_cwd && e.downcast_ref::<NodeRefusal>().is_some() => {
             return Err(e.context(format!(
@@ -6017,16 +5269,13 @@ async fn session_start(a: SessionStart) -> Result<()> {
     Ok(())
 }
 
-/// `POST /api/sessions` for `work start` and `session start`. A node that
-/// forwarded the start to a peer and heard nothing back in time cannot say
-/// whether the peer made the session: then the item's sessions, when there
-/// is an item, are read for one with this request id, and the same body, id
-/// and all, is sent once more, which the owner answers with the session the
-/// first made if it made one. Still nothing, and what is printed says how to
-/// check and how to retry safely.
+/// `POST /api/sessions` for `session start`. A node that forwarded the start
+/// to a peer and heard nothing back in time cannot say whether the peer made
+/// the session: then the same body, request id and all, is sent once more,
+/// which the owner answers with the session the first made if it made one.
+/// Still nothing, and what is printed says where to look.
 async fn post_start(
     body: &serde_json::Value,
-    task: Option<&str>,
     channel: &str,
     request_id: &str,
 ) -> Result<serde_json::Value> {
@@ -6044,11 +5293,6 @@ async fn post_start(
             Err(e) => match e.downcast_ref::<NodeRefusal>() {
                 Some(r) if r.kind.as_deref() == Some("outcome_unknown") => {
                     unknown = r.message.clone();
-                    if let Some(task) = task {
-                        if let Some(row) = session_by_request(task, request_id).await {
-                            return Ok(row);
-                        }
-                    }
                     if attempt == 0 {
                         eprintln!(
                             "the session's node did not answer in time; sending the start again \
@@ -6060,37 +5304,10 @@ async fn post_start(
             },
         }
     }
-    let Some(task) = task else {
-        anyhow::bail!(
-            "{unknown}\n\nThe session may still be created. Look for it in Sessions on channel \
-             {channel} before starting it again."
-        )
-    };
-    let task_name = tracon::names::task(task);
     anyhow::bail!(
-        "{unknown}\n\nThe session may still be created. Check with `tracon work show {task_name} \
-         --channel {channel}`, or retry safely with `tracon work start {task_name} --channel \
-         {channel} --request-id {request_id}` and the same options: that returns the session if \
-         one was made instead of starting another."
+        "{unknown}\n\nThe session may still be created. Look for it in Sessions on channel \
+         {channel} before starting it again."
     )
-}
-
-/// The item's session made for `request_id`, among the node's own and the
-/// ones it mirrors from peers, if it has it.
-async fn session_by_request(task: &str, request_id: &str) -> Option<serde_json::Value> {
-    let v = node_call(
-        reqwest::Method::GET,
-        &format!("/api/work/{task}"),
-        None,
-        None,
-    )
-    .await
-    .ok()?;
-    v["sessions"]
-        .as_array()?
-        .iter()
-        .find(|s| s["request_id"] == request_id)
-        .cloned()
 }
 
 async fn memory_command(cmd: MemoryCommand) -> Result<()> {
@@ -6965,8 +6182,8 @@ mod tests {
     const IDS: [&str; 3] = ["45abb223aa", "45abc001bb", "0f80343ccc"];
 
     #[test]
-    fn a_prefix_names_exactly_one_item_or_says_why_not() {
-        let resolve = |prefix| resolve_prefix(IDS.into_iter(), prefix, "work item", "work");
+    fn a_prefix_names_exactly_one_record_or_says_why_not() {
+        let resolve = |prefix| resolve_prefix(IDS.into_iter(), prefix, "memory", "work");
         assert_eq!(resolve("0f80").unwrap(), "0f80343ccc");
         assert_eq!(resolve("45abb223aa").unwrap(), "45abb223aa");
         assert!(resolve("45ab")
@@ -6976,16 +6193,7 @@ mod tests {
         assert!(resolve("ffff")
             .unwrap_err()
             .to_string()
-            .contains("no work item starts with ffff on work"));
-        // The generated name `tracon work` lists a task by resolves too.
-        let by_name = |given: &str| super::resolve_task(IDS.into_iter(), given, "work");
-        let named = tracon::names::task(IDS[2]);
-        assert_eq!(by_name(&named).unwrap(), IDS[2]);
-        assert_eq!(by_name("0f80").unwrap(), IDS[2]);
-        assert!(by_name("task-nope-none-00")
-            .unwrap_err()
-            .to_string()
-            .contains("no work item is named"));
+            .contains("no memory starts with ffff on work"));
     }
 
     #[test]

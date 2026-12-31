@@ -1,7 +1,6 @@
-//! The work ledger through its surfaces: the operator API the interface and
-//! the CLI call, and the tools a session calls. Readiness is derived, ids
-//! are hashes, discovered work links back to its origin, and events inherit
-//! the session's item.
+//! The node keeps no tasks: Workboard does. The routes and tools that worked
+//! the ledger are gone and say so, a session cannot be started on a task, and
+//! what an older release stored is read by nothing but the export.
 
 #[path = "support/mod.rs"]
 mod support;
@@ -14,10 +13,8 @@ use axum::http::{Request, StatusCode};
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
-use tracon::store::{now_ms, NewEvent, SessionRow};
-
-async fn mcp(app: &axum::Router, sid: &str, token: &str, name: &str, args: Value) -> Value {
-    let body = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":args}});
+async fn mcp(app: &axum::Router, sid: &str, token: &str, method: &str, params: Value) -> Value {
+    let body = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
     let req = Request::builder()
         .method("POST")
         .uri(format!("/mcp/{sid}"))
@@ -29,278 +26,146 @@ async fn mcp(app: &axum::Router, sid: &str, token: &str, name: &str, args: Value
     let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
         .await
         .unwrap();
-    let v: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-    let text = v["result"]["content"][0]["text"].as_str().unwrap_or("");
-    serde_json::from_str(text).unwrap_or(json!({ "raw": text, "error": v["result"]["isError"] }))
+    serde_json::from_slice(&bytes).unwrap_or(Value::Null)
 }
 
-fn session_row(id: &str, item: Option<&str>) -> SessionRow {
-    SessionRow {
-        id: id.into(),
-        node_id: "n1".into(),
-        channel: "personal".into(),
-        work_item_id: item.map(str::to_string),
-        repo_path: "/nonexistent/repo".into(),
-        worktree_path: None,
-        branch: "feat/x".into(),
-        harness_id: "fake".into(),
-        harness_version: "1.0.0".into(),
-        harness_agent: None,
-        harness_found: None,
-        harness_protocol: None,
-        harness_session_id: None,
-        container_name: None,
-        model: "m/a".into(),
-        project_id: None,
-        phase: "execute".into(),
-        policy_version: None,
-        review_id: None,
-        budget_tokens: 1000,
-        tokens_used: 0,
-        cost_usd: None,
-        context_used: None,
-        context_size: None,
-        state: "running".into(),
-        end_reason: None,
-        last_error: None,
-        turn_active: 0,
-        draft: None,
-        draft_updated_ms: None,
-        created_ms: now_ms(),
-        started_mono_ms: Some(0),
-        ended_mono_ms: None,
-        updated_ms: now_ms(),
-        archived_ms: None,
-        legacy_ms: None,
-        parent_session: None,
-        continued_from: None,
-        forked_from: None,
-        manifest_digest: None,
-        open_turn_tokens: 0,
-        runs_on: None,
-        runs_on_tier: None,
-        started_by: None,
-        held_on: None,
-        sandbox_paused_ms: None,
-        paused_for: None,
-        origin: None,
-        request_id: None,
+#[tokio::test]
+async fn the_task_routes_are_gone_and_only_the_export_is_left() {
+    state::isolate();
+    let h = harness().await;
+    let task = support::rows::stored_task(&h.store, "personal", "Lay the schema", "");
+    for (method, uri, body) in [
+        ("GET", "/api/work?channel=personal".to_string(), None),
+        ("GET", "/api/work/ready?channel=personal".into(), None),
+        (
+            "POST",
+            "/api/work".into(),
+            Some(json!({ "channel": "personal", "title": "x" })),
+        ),
+        ("GET", format!("/api/work/{}", task.id), None),
+        ("DELETE", format!("/api/work/{}", task.id), None),
+        ("POST", format!("/api/work/{}/close", task.id), None),
+        ("GET", format!("/api/work/{}/links", task.id), None),
+        (
+            "POST",
+            "/api/compose".into(),
+            Some(json!({ "channel": "personal", "title": "x" })),
+        ),
+    ] {
+        let (st, v) = call(&h.operator, method, &uri, body).await;
+        assert_eq!(st, StatusCode::NOT_FOUND, "{method} {uri}: {v}");
     }
-}
-
-fn ids(v: &Value) -> Vec<String> {
-    v["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|i| i["id"].as_str().unwrap().to_string())
-        .collect()
+    let (st, v) = call(&h.operator, "GET", "/api/work/export", None).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["items"][0]["id"], task.id.as_str(), "{v}");
 }
 
 #[tokio::test]
-async fn readiness_is_derived_from_deps_and_sessions_and_the_order_is_stable() {
+async fn no_task_tool_is_listed_or_answered() {
     state::isolate();
     let h = harness().await;
-    let (st, a) = call(
-        &h.operator,
-        "POST",
-        "/api/work",
-        Some(json!({"channel": "personal", "title": "Design the schema", "priority": 1})),
-    )
-    .await;
-    assert_eq!(st, StatusCode::OK, "{a}");
-    let a = a["id"].as_str().unwrap().to_string();
-    assert_eq!(a.len(), 64, "hash id");
-    let (_, b) = call(
-        &h.operator,
-        "POST",
-        "/api/work",
-        Some(json!({"channel": "personal", "title": "Migrate", "deps": [a], "priority": 9})),
-    )
-    .await;
-    let b = b["id"].as_str().unwrap().to_string();
-    let (_, c) = call(
-        &h.operator,
-        "POST",
-        "/api/work",
-        Some(json!({"channel": "personal", "title": "Docs", "priority": 5})),
-    )
-    .await;
-    let c = c["id"].as_str().unwrap().to_string();
-    let (st, _) = call(
-        &h.operator,
-        "POST",
-        "/api/work",
-        Some(json!({"channel": "personal", "title": "  "})),
-    )
-    .await;
-    assert_eq!(st, StatusCode::BAD_REQUEST);
-
-    // Ready: c (p5) before a (p1); b waits on a.
-    let (_, ready) = call(&h.operator, "GET", "/api/work/ready?channel=personal", None).await;
-    assert_eq!(ids(&ready), vec![c.clone(), a.clone()]);
-    let (_, all) = call(&h.operator, "GET", "/api/work?channel=personal", None).await;
-    let bv = all["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|i| i["id"] == b)
-        .unwrap();
-    assert_eq!(bv["readiness"]["state"], "blocked");
-    assert_eq!(bv["readiness"]["by"][0]["id"], a);
-
-    // A session holding c takes it off the ready list without changing readiness.
     h.store
-        .insert_session(&session_row("s-c", Some(&c)))
-        .unwrap();
-    let (_, ready) = call(&h.operator, "GET", "/api/work/ready?channel=personal", None).await;
-    assert_eq!(ids(&ready), vec![a.clone()]);
-    let (_, one) = call(&h.operator, "GET", &format!("/api/work/{c}"), None).await;
-    assert_eq!(one["item"]["session_id"], "s-c");
-    assert_eq!(one["sessions"][0]["id"], "s-c");
-
-    // Closing a frees b, with the highest priority first.
-    let (st, closed) = call(
-        &h.operator,
-        "PUT",
-        &format!("/api/work/{a}"),
-        Some(json!({"state": "closed"})),
-    )
-    .await;
-    assert_eq!(st, StatusCode::OK, "{closed}");
-    assert_eq!(closed["state"], "closed");
-    let (_, ready) = call(&h.operator, "GET", "/api/work/ready?channel=personal", None).await;
-    assert_eq!(ids(&ready), vec![b.clone()]);
-    let (_, closed_list) = call(
-        &h.operator,
-        "GET",
-        "/api/work?channel=personal&state=closed",
-        None,
-    )
-    .await;
-    assert_eq!(ids(&closed_list), vec![a.clone()]);
-
-    // Events on a session inherit its item without the caller saying so.
-    h.store
-        .append_event(&NewEvent {
-            session_id: "s-c".into(),
-            work_item_id: None,
-            kind: "message".into(),
-            ref_id: None,
-            payload: json!({}),
-            at_ms: now_ms(),
-            mono_ms: 1,
-        })
-        .unwrap();
-    let e = h.store.events_after("s-c", 0, 10).unwrap().pop().unwrap();
-    assert_eq!(e.work_item_id.as_deref(), Some(c.as_str()));
-
-    // Delete tombstones.
-    let (st, _) = call(&h.operator, "DELETE", &format!("/api/work/{b}"), None).await;
-    assert_eq!(st, StatusCode::OK);
-    let (st, _) = call(&h.operator, "GET", &format!("/api/work/{b}"), None).await;
-    assert_eq!(st, StatusCode::NOT_FOUND);
-}
-
-#[tokio::test]
-async fn an_agent_sees_ready_work_and_discovered_work_links_to_its_item() {
-    state::isolate();
-    let h = harness().await;
-    let (_, parent) = call(
-        &h.operator,
-        "POST",
-        "/api/work",
-        Some(json!({"channel": "personal", "title": "Parent"})),
-    )
-    .await;
-    let parent = parent["id"].as_str().unwrap().to_string();
-    let (_, other) = call(
-        &h.operator,
-        "POST",
-        "/api/work",
-        Some(json!({"channel": "personal", "title": "Other", "priority": 3})),
-    )
-    .await;
-    let other = other["id"].as_str().unwrap().to_string();
-    h.store
-        .insert_session(&session_row("s1", Some(&parent)))
+        .insert_session(&support::rows::session_row("s1", "n1", "personal"))
         .unwrap();
     let token = h
         .manager
         .register_tool_token_for_test("s1", "personal")
         .await;
-
-    let v = mcp(&h.harness, "s1", &token, "work_ready", json!({})).await;
-    assert_eq!(ids(&v), vec![other.clone()], "{v}");
-
-    let v = mcp(
-        &h.harness,
-        "s1",
-        &token,
-        "work_discover",
-        json!({"title": "Found a flaky test", "body": "see log", "deps": [other]}),
-    )
-    .await;
-    assert_eq!(v["discovered_from"], parent, "{v}");
-    let found = v["id"].as_str().unwrap().to_string();
-    let (_, one) = call(&h.operator, "GET", &format!("/api/work/{found}"), None).await;
-    assert_eq!(one["item"]["discovered_by_session"], "s1");
-    assert_eq!(one["item"]["discovered_by_lane"], Value::Null);
-    // A session's items go to its own project; it does not name another.
-    let v = mcp(
-        &h.harness,
-        "s1",
-        &token,
-        "work_discover",
-        json!({"title": "Elsewhere", "worktree": "/tmp"}),
-    )
-    .await;
-    assert!(v["raw"].as_str().unwrap_or("").contains("worktree"), "{v}");
-    assert_eq!(one["item"]["readiness"]["state"], "blocked");
-    let (_, p) = call(&h.operator, "GET", &format!("/api/work/{parent}"), None).await;
-    assert_eq!(p["discovered"][0]["id"], found);
-
-    // A session never closes the item it holds: not with `work_close`,
-    // which it is not offered, and not with `work_update` either, which is
-    // refused before the operator is asked. Closing is the operator's.
-    let v = mcp(
-        &h.harness,
-        "s1",
-        &token,
-        "work_close",
-        json!({"summary": "done"}),
-    )
-    .await;
-    assert_eq!(v["error"], true, "{v}");
-    assert!(v.to_string().contains("the operator closes"), "{v}");
-    let v = mcp(
-        &h.harness,
-        "s1",
-        &token,
-        "work_update",
-        json!({"id": parent, "state": "closed", "summary": "done"}),
-    )
-    .await;
-    assert_eq!(v["error"], true, "{v}");
-    assert!(v.to_string().contains("the operator closes it"), "{v}");
-    assert!(h.store.approvals_of_session("s1").unwrap().is_empty());
-    let item = h.store.work_get(&parent).unwrap().unwrap();
-    assert_eq!(item.state, "open");
-    let kinds: Vec<String> = h
-        .store
-        .events_after("s1", 0, 50)
+    let v = mcp(&h.harness, "s1", &token, "tools/list", json!({})).await;
+    let names: Vec<&str> = v["result"]["tools"]
+        .as_array()
         .unwrap()
-        .into_iter()
-        .map(|e| e.kind)
+        .iter()
+        .filter_map(|t| t["name"].as_str())
         .collect();
-    assert!(!kinds.contains(&"work_closed".to_string()), "{kinds:?}");
-
-    // A session with no item cannot close anything.
-    h.store.insert_session(&session_row("s2", None)).unwrap();
-    let t2 = h
-        .manager
-        .register_tool_token_for_test("s2", "personal")
+    assert!(names.contains(&"recall"), "{names:?}");
+    for tool in [
+        "work_ready",
+        "work_discover",
+        "work_list",
+        "work_show",
+        "work_update",
+        "work_delete",
+        "work_close",
+        "work_create",
+    ] {
+        assert!(!names.contains(&tool), "{names:?}");
+        let v = mcp(
+            &h.harness,
+            "s1",
+            &token,
+            "tools/call",
+            json!({ "name": tool, "arguments": { "title": "x" } }),
+        )
         .await;
-    let v = mcp(&h.harness, "s2", &t2, "work_close", json!({})).await;
-    assert_eq!(v["error"], true, "{v}");
+        assert!(
+            v["error"].is_object() || v["result"]["isError"] == true,
+            "{tool}: {v}"
+        );
+    }
+    let written: i64 = h
+        .store
+        .conn()
+        .query_row("SELECT COUNT(*) FROM work_item", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(written, 0);
+}
+
+/// Naming a task is refused rather than dropped, so nobody believes a
+/// session is on one.
+#[tokio::test]
+async fn a_session_started_on_a_task_is_refused_by_the_fields_name() {
+    state::isolate();
+    let h = harness().await;
+    let (st, v) = call(
+        &h.operator,
+        "POST",
+        "/api/sessions",
+        Some(json!({
+            "channel": "personal", "repo_path": "forge.invalid/o/r", "model": "m/a",
+            "phase": "plan", "work_item_id": "it-1",
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+    assert_eq!(v["error"]["fields"][0]["field"], "work_item_id", "{v}");
+    assert!(h.store.list_sessions(None).unwrap().is_empty());
+}
+
+/// Work carried on from a session of an older release's task is told what
+/// the task said, as often as it is carried on.
+#[tokio::test]
+async fn continuing_an_older_task_session_still_tells_the_task() {
+    state::isolate();
+    let h = harness().await;
+    h.store
+        .conn()
+        .execute("UPDATE node SET state='ready' WHERE id='n1'", [])
+        .unwrap();
+    let task = support::rows::stored_task(
+        &h.store,
+        "personal",
+        "Fix the invoices",
+        "Totals are off by a cent.",
+    );
+    let mut old = support::rows::session_row("a", "n1", "personal");
+    old.state = "closed".into();
+    old.end_reason = Some("killed_user".into());
+    old.work_item_id = Some(task.id.clone());
+    h.store.insert_session(&old).unwrap();
+    let mut next = support::rows::session_row("b", "n1", "personal");
+    next.state = "closed".into();
+    next.end_reason = Some("killed_user".into());
+    next.continued_from = Some("a".into());
+    h.store.insert_session(&next).unwrap();
+
+    let (st, row) = call(&h.operator, "POST", "/api/sessions/b/continue", None).await;
+    assert_eq!(st, StatusCode::CREATED, "{row}");
+    let (note, _) = h
+        .store
+        .get_draft(row["id"].as_str().unwrap())
+        .unwrap()
+        .unwrap();
+    assert!(note.contains("Fix the invoices"), "{note}");
+    assert!(note.contains("> Totals are off by a cent."), "{note}");
 }

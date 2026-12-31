@@ -6,14 +6,12 @@
 //! request it opened, through the same brokered credential and the same
 //! status calls the forge tools make, compares what it sees with what it saw
 //! last, and records each change as an event on the session that submitted
-//! the review, which carries the session's work item. A change is pushed to
+//! the review. A change is pushed to
 //! the operator's phones named ("CI failed on `node`", "marked ready", "2 new
 //! comments"); a session still attached reads the request itself with
 //! `pr_status` or `mr_status`.
 //!
-//! What the request does is carried onto the session's work item too: open,
-//! merged, or closed without merging. Its merge closes the item, and ends the
-//! session that carries the work, with an item or without one.
+//! Its merge ends the session that carries the work.
 //!
 //! A request is followed until it is merged or closed. Following only reads
 //! the forge: it never merges, approves, retries or comments. Polling only — webhooks
@@ -721,9 +719,8 @@ pub async fn tick(tools: &Tools) -> Vec<Followed> {
             at_ms: now_ms(),
             mono_ms: 0,
         });
-        settle_item(manager, &session_id, &publication, &now).await;
-        // The work is done once its change merges, with an item or without
-        // one: the session carrying it ends. One suspended with nothing left
+        // The work is done once its change merges: the session carrying it
+        // ends. One suspended with nothing left
         // but this change ends now rather than on the next sweep.
         if now.state == "merged" {
             manager.change_merged(&session_id).await;
@@ -963,15 +960,10 @@ pub async fn follow_up(
     if row.stopped_ms.is_some() || row.last_sha.as_deref() == Some(published.as_str()) {
         return;
     }
-    let item = store
-        .get_session(session_id)
-        .ok()
-        .flatten()
-        .and_then(|s| s.work_item_id);
     let record = |session: &str, payload: Value| {
         manager.record_new_event(NewEvent {
             session_id: session.to_string(),
-            work_item_id: item.clone(),
+            work_item_id: None,
             kind: ek::CI_FOLLOW_UP.into(),
             ref_id: Some(review.id.clone()),
             payload,
@@ -1113,51 +1105,6 @@ fn by_change(opened: Vec<PublicationRow>) -> Vec<Vec<PublicationRow>> {
         }
     }
     groups
-}
-
-/// Carry what the forge shows onto the work item the submitting session
-/// holds: its change is open, merged or closed without merging. A merge
-/// closes the item, unless it waits for the operator to accept the candidate
-/// that merged; a look at an earlier publication of the same work, whose
-/// candidate the item no longer carries, changes nothing.
-async fn settle_item(
-    manager: &crate::session::Manager,
-    session_id: &str,
-    publication: &PublicationRow,
-    now: &Snapshot,
-) {
-    let store = manager.store();
-    let Some(item_id) = store
-        .get_session(session_id)
-        .ok()
-        .flatten()
-        .and_then(|s| s.work_item_id)
-    else {
-        return;
-    };
-    let state = match now.state.as_str() {
-        "merged" => tracon_sync::work::CHANGE_MERGED,
-        "closed" => tracon_sync::work::CHANGE_CLOSED,
-        _ => tracon_sync::work::CHANGE_PUBLISHED,
-    };
-    let item = match crate::corpus::work::record_change_state(
-        store,
-        manager.bus(),
-        manager.node_id(),
-        &item_id,
-        &publication.candidate_id,
-        state,
-    ) {
-        Ok(Some(item)) => item,
-        Ok(None) => return,
-        Err(error) => {
-            tracing::warn!(item = %item_id, %error, "the item's change state was not recorded");
-            return;
-        }
-    };
-    if let Err(error) = crate::lifecycle::land(manager, item, "its change merged").await {
-        tracing::warn!(item = %item_id, %error, "the merged item was not closed");
-    }
 }
 
 /// Push what changed to the phones subscribed here, unless the review's

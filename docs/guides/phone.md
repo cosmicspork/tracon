@@ -126,7 +126,7 @@ QR: it never chooses the node (see [Commands](../reference/cli.md#commands) for 
 
 <img src="docs/media/home-phone.png" align="right" width="230" alt="The home on a phone">
 
-The phone is a full seat, not a viewer. From it you can add a work item, start a
+The phone is a full seat, not a viewer. From it you can start a
 plan or execute session, answer the agent's permission requests, read the diff and
 approve or reject it, send a session a screenshot or a log with its prompt (the
 camera and the photo library are offered; see

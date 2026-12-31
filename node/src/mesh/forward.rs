@@ -266,8 +266,8 @@ impl MeshClient {
     /// An ack for a command this node no longer waits on: one it reported
     /// as timed out, whose owner answered after all. A create's answer is
     /// the session the owner made, so it is stored as the mirror it would
-    /// have been, where a retry with the same request id, or `work show`,
-    /// finds it. Anything else is logged: the owner's own record of what it
+    /// have been, where a retry with the same request id, or the
+    /// sessions list, finds it. Anything else is logged: the owner's own record of what it
     /// did reaches this node the way it always does.
     pub(super) fn late_ack(
         &self,

@@ -299,31 +299,11 @@ async fn mcp(
 }
 
 /// Agents share the operator's handles: a tool's output names each record
-/// beside its id, an id argument takes a name, and a handle several records
-/// answer to is refused with the candidates.
+/// beside its id, and an id argument takes a name.
 #[tokio::test]
 async fn tools_name_records_and_take_names_for_ids() {
     state::isolate();
     let h = harness().await;
-    let task = |id: &str, title: &str| {
-        h.store
-            .write_change(
-                "n1",
-                "personal",
-                "work_item",
-                tracon_sync::ChangeOp::Upsert,
-                id,
-                json!({"channel": "personal", "title": title, "body": "", "state": "open",
-                       "priority": 0, "deps_json": "[]", "created_ms": 1, "updated_ms": 1}),
-            )
-            .unwrap();
-    };
-    let (a, b) = (
-        format!("abcdef01{}", "0".repeat(56)),
-        format!("abcdef02{}", "0".repeat(56)),
-    );
-    task(&a, "First");
-    task(&b, "Second");
     let sid = uuid();
     h.store
         .insert_session(&session_row(&sid, "n1", "personal"))
@@ -333,34 +313,8 @@ async fn tools_name_records_and_take_names_for_ids() {
         .register_tool_token_for_test(&sid, "personal")
         .await;
 
-    let v = mcp(
-        &h.harness,
-        &sid,
-        &token,
-        "work_show",
-        json!({ "id": generated("task", &a) }),
-    )
-    .await;
-    assert_eq!(v["id"], a.as_str(), "{v}");
-    assert_eq!(v["name"], generated("task", &a), "{v}");
-
-    let v = mcp(
-        &h.harness,
-        &sid,
-        &token,
-        "work_show",
-        json!({ "id": "abcdef" }),
-    )
-    .await;
-    assert_eq!(v["error"], true, "{v}");
-    let raw = v["raw"].as_str().unwrap();
-    assert!(
-        raw.contains(&generated("task", &a)) && raw.contains(&b),
-        "{raw}"
-    );
-
-    // An issue draft and a question are named too, and their status tools
-    // take the name the page copies.
+    // An issue draft and a question are named, and their status tools take
+    // the name the page copies.
     let issue = uuid();
     h.store
         .insert_issue_draft(&tracon::store::IssueDraftRow {
@@ -433,19 +387,7 @@ async fn a_copied_name_of_every_cli_kind_resolves() {
     h.store
         .insert_review(&review_row(&rv, &sid, "new"))
         .unwrap();
-    let tid = format!("abcdef03{}", "0".repeat(56));
-    h.store
-        .write_change(
-            "n1",
-            "personal",
-            "work_item",
-            tracon_sync::ChangeOp::Upsert,
-            &tid,
-            json!({"channel": "personal", "title": "Ship it", "body": "", "state": "open",
-                   "priority": 0, "deps_json": "[]", "created_ms": 1, "updated_ms": 1}),
-        )
-        .unwrap();
-    for (kind, id) in [("session", &sid), ("review", &rv), ("task", &tid)] {
+    for (kind, id) in [("session", &sid), ("review", &rv)] {
         let (st, v) = call(
             &h.operator,
             "GET",

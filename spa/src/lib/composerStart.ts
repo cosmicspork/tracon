@@ -31,14 +31,11 @@ export function startBlock(o: {
 export function startLabel(o: {
   busy: boolean
   scheduling: boolean
-  item: boolean
   coordinator: boolean
-  phase: string
   structured: boolean
 }): string {
   if (o.busy) return 'Starting…'
-  if (o.scheduling && !o.item && !o.coordinator) return 'Save schedule'
-  if (o.item) return `Start ${o.phase}`
+  if (o.scheduling && !o.coordinator) return 'Save schedule'
   if (o.structured) return 'Plan it'
   return 'Start'
 }

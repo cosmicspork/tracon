@@ -1305,19 +1305,6 @@ impl Submission {
         };
         let checks_json = (!external).then(|| checks_record(&checks));
 
-        // Requirements shown on the review screen are what this revision was
-        // actually checked against, read once here and pinned to the revision —
-        // never the (mutable) work item re-read at display time.
-        let requirements = session
-            .as_ref()
-            .and_then(|s| s.work_item_id.as_ref())
-            .and_then(|work_item_id| store.work_get(work_item_id).ok().flatten());
-        let requirements_title = requirements.as_ref().map(|w| w.title.clone());
-        let requirements_body = requirements.as_ref().map(|w| w.body.clone());
-        let requirements_hash = requirements
-            .as_ref()
-            .map(|w| crate::corpus::hash_body(&format!("{}\n{}", w.title, w.body)));
-
         // A resubmission keeps the same card and the same thread.
         if resubmission.is_some() {
             let revision = ReviewRevisionRow {
@@ -1331,10 +1318,10 @@ impl Submission {
                 head_sha: capture.head_sha.clone(),
                 context_json: serde_json::to_string(&capture.contexts)
                     .unwrap_or_else(|_| "[]".into()),
-                requirements_work_item_id: session.as_ref().and_then(|s| s.work_item_id.clone()),
-                requirements_title,
-                requirements_body,
-                requirements_hash,
+                requirements_work_item_id: None,
+                requirements_title: None,
+                requirements_body: None,
+                requirements_hash: None,
                 created_ms: now_ms(),
                 intent_json,
             };
@@ -1454,10 +1441,10 @@ impl Submission {
             files: row.files.clone(),
             head_sha: row.head_sha.clone(),
             context_json: serde_json::to_string(&capture.contexts).unwrap_or_else(|_| "[]".into()),
-            requirements_work_item_id: session.as_ref().and_then(|s| s.work_item_id.clone()),
-            requirements_title,
-            requirements_body,
-            requirements_hash,
+            requirements_work_item_id: None,
+            requirements_title: None,
+            requirements_body: None,
+            requirements_hash: None,
             created_ms: row.created_ms,
             intent_json,
         };
@@ -4890,9 +4877,6 @@ async fn start_review_session(
         repo_path: String::new(),
         branch: Some(branch),
         base: None,
-        // The item this revision was pinned to, not whatever the submitting
-        // session holds now; a harness the operator runs has no session.
-        work_item_id: revision.requirements_work_item_id.clone(),
         workspace_id: Some(workspace_id),
         parent_session: None,
         continued_from: None,

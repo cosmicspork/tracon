@@ -58,8 +58,8 @@ test('one status line sits under the title, before the publish line and the verd
   expect(markup.indexOf('<dl class="facts">')).toBeLessThan(verdict)
   expect(verdict).toBeLessThan(shown)
   const line = markup.slice(status, markup.indexOf('</div>', markup.indexOf('{/if}\n  </div>', status)))
-  // Checks, reviewer, task, docs, model and who submitted it, each on the line.
-  for (const item of ['checkStatus.label', 'reviewerItem.kind', '{#if taskId}', 'docs {evidence.demonstrations.length}', '{session.model} · {session.phase}', 'submitted by', 'kind="session"']) {
+  // Checks, reviewer, requirements, docs, model and who submitted it, each on the line.
+  for (const item of ['checkStatus.label', 'reviewerItem.kind', '{#if requirements}', 'docs {evidence.demonstrations.length}', '{session.model} · {session.phase}', 'submitted by', 'kind="session"']) {
     expect(line).toContain(item)
   }
   // The Publishes line no longer repeats the session.
@@ -85,7 +85,7 @@ test('each status item expands to the detail it replaced', () => {
   expect(detail).toContain('{#each authoritativeChecks as run (run.id)}')
   expect(detail).toContain('onclick={() => (openRun = run)}')
   expect(detail).toContain('onclick={() => fold(run.id)}')
-  expect(detail).toContain("{:else if expanded === 'task' && requirements}")
+  expect(detail).toContain("{:else if expanded === 'requirements' && requirements}")
   expect(detail).toContain('renderMessage(requirements.body)')
   expect(detail).toContain("{:else if expanded === 'docs'")
   expect(detail).toContain('{#each evidence.demonstrations as demo (demo.id)}')

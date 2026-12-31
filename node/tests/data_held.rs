@@ -12,15 +12,7 @@ use serde_json::json;
 #[tokio::test]
 async fn the_node_says_what_it_holds_and_where_each_kind_is_deleted() {
     let h = harness().await;
-    let (st, v) = call(
-        &h.operator,
-        "POST",
-        "/api/work",
-        Some(json!({ "channel": "personal", "title": "Count me" })),
-    )
-    .await;
-    assert_eq!(st, StatusCode::OK, "{v}");
-    let id = v["id"].as_str().unwrap().to_string();
+    let task = support::rows::stored_task(&h.store, "personal", "Count me", "");
 
     let (st, v) = call(&h.operator, "GET", "/api/maintenance/data", None).await;
     assert_eq!(st, StatusCode::OK, "{v}");
@@ -34,7 +26,7 @@ async fn the_node_says_what_it_holds_and_where_each_kind_is_deleted() {
         .clone();
     assert_eq!(work["count"], 1);
     assert!(work["bytes"].as_i64().unwrap() > "Count me".len() as i64);
-    assert_eq!(work["delete"]["path"], "/tasks");
+    assert_eq!(work["delete"], serde_json::Value::Null, "read only");
     let sessions = v["holdings"]
         .as_array()
         .unwrap()
@@ -44,9 +36,11 @@ async fn the_node_says_what_it_holds_and_where_each_kind_is_deleted() {
         .clone();
     assert_eq!(sessions["delete"], serde_json::Value::Null);
 
-    // A deleted item is a tombstone the node remembers, not something it holds.
-    let (st, _) = call(&h.operator, "DELETE", &format!("/api/work/{id}"), None).await;
-    assert_eq!(st, StatusCode::OK);
+    // A deleted task is a tombstone the node remembers, not something it holds.
+    h.store
+        .conn()
+        .execute("UPDATE work_item SET deleted = 1 WHERE id = ?1", [&task.id])
+        .unwrap();
     let (_, v) = call(&h.operator, "GET", "/api/maintenance/data", None).await;
     let work = v["holdings"]
         .as_array()

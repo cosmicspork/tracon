@@ -14,7 +14,7 @@ use std::sync::OnceLock;
 use serde::Serialize;
 use serde_json::Value;
 
-use super::{github, gitlab, issues, memory, review, work};
+use super::{github, gitlab, issues, memory, review};
 
 /// Arguments that name the issue, project, repository or change a call acts
 /// on, for every tool. Changing one is a different call, which the agent
@@ -99,14 +99,6 @@ const PRESENTATIONS: &[(&str, &str, &[&str], &[&str])] = &[
     (memory::RETAIN, "markdown", &["body"], &["kind"]),
     // Which memory is the call; the operator rewrites its body, not its target.
     (memory::AMEND, "markdown", &["body"], &["id"]),
-    // Which item is the call; an edit to it would be a different call.
-    (
-        work::WORK_UPDATE,
-        "markdown",
-        &["body"],
-        &["id", "worktree"],
-    ),
-    (work::WORK_DELETE, "markdown", &[], &["id"]),
     (review::SUBMIT_REPORT, "markdown", &["body"], &["report_id"]),
     (super::egress::REQUEST, "markdown", &[], &["host"]),
     // Which URL is the call; the operator may narrow or widen the pattern
@@ -285,7 +277,6 @@ fn registry() -> &'static HashMap<String, Value> {
             super::setup::definitions(),
             super::services::definitions_for(&[], "", None),
             super::provider_cli::definitions_for(&[], ""),
-            work::definitions(),
             review::definitions(),
             super::check_run::definitions(),
         ]

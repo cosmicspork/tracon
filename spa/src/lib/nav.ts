@@ -15,12 +15,11 @@ import { ICON, type IconName } from './icons'
 import { httpsUrl } from './prefill'
 import type { PluginSummary } from './types'
 
-export type BuiltIn = 'home' | 'tasks' | 'sessions' | 'reviews' | 'schedules' | 'memories' | 'plugins' | 'usage'
+export type BuiltIn = 'home' | 'sessions' | 'reviews' | 'schedules' | 'memories' | 'plugins' | 'usage'
 
 /** The built-in destinations, in today's order. Settings is not one of them: it is fixed. */
 export const BUILT_INS: readonly BuiltIn[] = [
   'home',
-  'tasks',
   'sessions',
   'reviews',
   'schedules',
@@ -54,7 +53,6 @@ const LINK_NAME_MAX = 40
 
 export const BUILT_IN_INFO: Record<BuiltIn | 'settings', { label: string; href: string; hint: string }> = {
   home: { label: 'Home', href: '/', hint: 'What is waiting on you, and what is running' },
-  tasks: { label: 'Tasks', href: '/tasks', hint: 'Work on the board, from idea to done' },
   sessions: { label: 'Sessions', href: '/sessions', hint: 'Every session, running and past' },
   reviews: { label: 'Reviews', href: '/reviews', hint: 'Every review, and what became of each change after it' },
   schedules: { label: 'Schedules', href: '/schedules', hint: 'Sessions started later or on a repeat, by node' },
@@ -332,7 +330,6 @@ export function activeKey(path: string, drawn: DrawnEntry[]): string {
   if (path.startsWith('/plugins')) return 'plugins'
   if (path.startsWith('/memories')) return 'memories'
   if (path.startsWith('/schedules')) return 'schedules'
-  if (path.startsWith('/tasks')) return 'tasks'
   if (path.startsWith('/sessions')) return 'sessions'
   if (path.startsWith('/reviews')) return 'reviews'
   if (path === '/usage') return 'usage'

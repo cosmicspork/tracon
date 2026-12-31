@@ -25,7 +25,6 @@
   import PublicationPopover from '../components/PublicationPopover.svelte'
   import { fromView, latestProgress, stepCount, stepRows } from '../lib/publicationSteps'
   import { tick } from 'svelte'
-  import CloseTask from '../components/CloseTask.svelte'
   import DirectPush from '../components/DirectPush.svelte'
   import type { BaseProtection } from '../lib/direct'
   import { api } from '../lib/api'
@@ -738,11 +737,9 @@
         })
       : null,
   )
-  /** The task the review was captured against, or the session's: only when there is one. */
-  const taskId = $derived(requirements?.id ?? session?.work_item_id ?? null)
   /** Which status item is open to its detail under the header, if one is. */
-  let expanded = $state<'checks' | 'task' | 'docs' | null>(null)
-  function expand(item: 'checks' | 'task' | 'docs') {
+  let expanded = $state<'checks' | 'requirements' | 'docs' | null>(null)
+  function expand(item: 'checks' | 'requirements' | 'docs') {
     expanded = expanded === item ? null : item
   }
   /** Review again replaces the verdict shown; it asks first. */
@@ -1188,7 +1185,8 @@
   <ReviewDependencyLinks {dependencies} checking={forgeChecking} />
   {#if landed}<AfterPublication reviewId={review.id} forge={forgeState} bind:followUp />{/if}
 
-  <!-- Who checked this, in one line under the title: checks, reviewer, task,
+  <!-- Who checked this, in one line under the title: checks, reviewer,
+       requirements,
        model and who submitted it, each only when it has something to say.
        Each opens to its detail beneath. -->
   <div class="status" aria-label="Review status">
@@ -1240,20 +1238,11 @@
         <button class="btn" disabled={busy} onclick={startReviewer}>Review this revision</button>
       {/if}
     {/if}
-    {#if taskId}
-      {#if requirements}
-        <span class="chip solid"
-          ><span class="i" aria-hidden="true">{ICON.plan_update}</span>task <Name kind="task" id={taskId} href="/tasks/{taskId}" /><button
-            type="button"
-            class="chev fold"
-            aria-expanded={expanded === 'task'}
-            aria-label={expanded === 'task' ? 'hide the requirements' : 'show the requirements'}
-            onclick={() => expand('task')}>{expanded === 'task' ? ICON.fold_open : ICON.fold_closed}</button
-          ></span
-        >
-      {:else}
-        <span class="chip solid"><span class="i" aria-hidden="true">{ICON.plan_update}</span>task <Name kind="task" id={taskId} href="/tasks/{taskId}" /></span>
-      {/if}
+    {#if requirements}
+      <!-- What an older release pinned from the task the change was for. -->
+      <button type="button" class="chip solid" aria-expanded={expanded === 'requirements'} onclick={() => expand('requirements')}
+        ><span class="i" aria-hidden="true">{ICON.plan_update}</span>requirements<span class="chev" aria-hidden="true">{expanded === 'requirements' ? ICON.fold_open : ICON.fold_closed}</span></button
+      >
     {/if}
     {#if evidence?.demonstrations.length}
       <button type="button" class="chip solid" aria-expanded={expanded === 'docs'} onclick={() => expand('docs')}
@@ -1315,7 +1304,7 @@
         </div>
       {/if}
     </div>
-  {:else if expanded === 'task' && requirements}
+  {:else if expanded === 'requirements' && requirements}
     <div class="expand" aria-label="Requirements">
       <b>{requirements.title}</b>
       {#if requirements.body.trim()}
@@ -1841,9 +1830,6 @@
         {CLOSED_LABEL[review.state] ?? review.state}{#if review.verdict_reason}<b>{` · ${review.verdict_reason}`}</b>{/if}
       {/if}
     </div>
-    {#if session?.work_item_id}
-      <CloseTask itemId={session.work_item_id} merging={review.state === 'approved'} />
-    {/if}
   {:else}
   <!-- Everything that answers a verdict sits in the bar, so it is in view
        wherever on the page the verdict was given. -->

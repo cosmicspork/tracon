@@ -29,7 +29,6 @@
       { "runtime": "apple", "title": "Apple container", "about": "Apple's container CLI on the node's Mac: each sandbox a lightweight VM of its own.", "tier": "microvm" },
       { "runtime": "kubernetes", "title": "Kubernetes pod", "about": "The node's cluster: each sandbox a pod of its own, with no privileges.", "tier": "container" }
     ],
-    "work": { "priority_levels": [{ "name": "Urgent", "value": 4 }, { "name": "Priority", "value": 3 }, { "name": "Planned", "value": 2 }, { "name": "Backlog", "value": 1 }], "default_priority": 2 },
     "reachable": true,
     "last_seen_ms": null,
     "providers": [
@@ -80,7 +79,6 @@
         { "runtime": "apple", "title": "Apple container", "about": "Apple's container CLI on the node's Mac: each sandbox a lightweight VM of its own.", "tier": "microvm" },
         { "runtime": "kubernetes", "title": "Kubernetes pod", "about": "The node's cluster: each sandbox a pod of its own, with no privileges.", "tier": "container" }
       ],
-      "work": { "priority_levels": [{ "name": "Urgent", "value": 4 }, { "name": "Priority", "value": 3 }, { "name": "Planned", "value": 2 }, { "name": "Backlog", "value": 1 }], "default_priority": 2 },
       "reachable": true,
       "last_seen_ms": null,
       "providers": [
@@ -663,219 +661,8 @@
   ],
   "/api/projects": {
     "projects": [
-      { "id": "orbit", "name": "orbit", "remote_url": "github.com/op/orbit", "open": 3, "total": 4 },
-      { "id": "tracon", "name": "tracon", "remote_url": "github.com/op/tracon", "open": 0, "total": 0 }
-    ],
-    "none": { "open": 0, "total": 0 }
-  },
-  "/api/work/wi-3": {
-    "item": {
-      "id": "wi-3",
-      "channel": "personal",
-      "project_id": "orbit",
-      "title": "Retry queue for failed pushes",
-      "body": "A push that fails while the phone is offline should retry with backoff.",
-      "state": "open",
-      "priority": 1,
-      "deps": [],
-      "discovered_from": null,
-      "discovered_by_session": null,
-      "phase_plan_slug": "plan-retry-queue",
-      "planned": true,
-      "closed_by_session": null,
-      "created_ms": -260000000,
-      "updated_ms": -86400000,
-      "readiness": {
-        "state": "ready"
-      },
-      "session_id": null
-    },
-    "sessions": [],
-    "discovered": []
-  },
-  "/api/work": {
-    "items": [
-      {
-        "id": "wi-2",
-        "channel": "personal",
-        "project_id": "orbit",
-        "title": "Add per-channel rate limits",
-        "body": "The gateway refuses over-ceiling calls but nothing smooths bursts.",
-        "state": "open",
-        "priority": 2,
-        "deps": [],
-        "discovered_from": null,
-        "discovered_by_session": null,
-        "phase_plan_slug": "plan-rate-limits",
-        "planned": true,
-        "closed_by_session": null,
-        "created_ms": -180000000,
-        "updated_ms": -2700000,
-        "readiness": {
-          "state": "ready"
-        },
-        "session_id": "s-run"
-      },
-      {
-        "id": "wi-3",
-        "channel": "personal",
-        "project_id": "orbit",
-        "title": "Retry queue for failed pushes",
-        "body": "A push that fails while the phone is offline should retry with backoff.",
-        "state": "open",
-        "priority": 1,
-        "deps": [],
-        "discovered_from": null,
-        "discovered_by_session": null,
-        "phase_plan_slug": "plan-retry-queue",
-        "planned": true,
-        "closed_by_session": null,
-        "created_ms": -260000000,
-        "updated_ms": -86400000,
-        "readiness": {
-          "state": "ready"
-        },
-        "session_id": null
-      },
-      {
-        "id": "wi-5",
-        "channel": "personal",
-        "project_id": "orbit",
-        "title": "Nightly export to object storage",
-        "body": "",
-        "state": "open",
-        "priority": 0,
-        "deps": [],
-        "discovered_from": "wi-2",
-        "discovered_by_session": "s-run",
-        "phase_plan_slug": null,
-        "closed_by_session": null,
-        "created_ms": -2000000,
-        "updated_ms": -2000000,
-        "readiness": {
-          "state": "ready"
-        },
-        "session_id": null
-      },
-      {
-        "id": "wi-4",
-        "channel": "personal",
-        "project_id": "orbit",
-        "title": "Alert when the retry queue stalls",
-        "body": "",
-        "state": "open",
-        "priority": 0,
-        "deps": [
-          "wi-3"
-        ],
-        "discovered_from": null,
-        "discovered_by_session": null,
-        "phase_plan_slug": null,
-        "closed_by_session": null,
-        "created_ms": -172800000,
-        "updated_ms": -172800000,
-        "readiness": {
-          "state": "blocked",
-          "by": [
-            {
-              "kind": "open",
-              "id": "wi-3"
-            }
-          ]
-        },
-        "session_id": null
-      },
-      {
-        "id": "wi-1",
-        "channel": "personal",
-        "project_id": "orbit",
-        "title": "Session cookies over remember-me tokens",
-        "body": "",
-        "state": "closed",
-        "priority": 1,
-        "deps": [],
-        "discovered_from": null,
-        "discovered_by_session": null,
-        "phase_plan_slug": "plan-session-cookies",
-        "planned": true,
-        "closed_by_session": "s-old",
-        "created_ms": -350000000,
-        "updated_ms": -90000000,
-        "readiness": {
-          "state": "closed"
-        },
-        "session_id": null
-      }
-    ]
-  },
-  "/api/work/wi-2": {
-    "item": {
-      "id": "wi-2",
-      "channel": "personal",
-      "project_id": "orbit",
-      "title": "Add per-channel rate limits",
-      "body": "The gateway refuses over-ceiling calls but nothing smooths bursts.",
-      "state": "open",
-      "priority": 2,
-      "deps": [],
-      "discovered_from": null,
-      "discovered_by_session": null,
-      "phase_plan_slug": "plan-rate-limits",
-      "planned": true,
-      "closed_by_session": null,
-      "created_ms": -180000000,
-      "updated_ms": -2700000,
-      "readiness": {
-        "state": "ready"
-      },
-      "session_id": "s-run"
-    },
-    "sessions": [],
-    "discovered": []
-  },
-  "/api/work/ready": {
-    "items": [
-      {
-        "id": "wi-3",
-        "channel": "personal",
-        "project_id": "orbit",
-        "title": "Retry queue for failed pushes",
-        "body": "",
-        "state": "open",
-        "priority": 1,
-        "deps": [],
-        "discovered_from": null,
-        "discovered_by_session": null,
-        "phase_plan_slug": "plan-retry-queue",
-        "planned": true,
-        "closed_by_session": null,
-        "created_ms": -260000000,
-        "updated_ms": -86400000,
-        "readiness": {
-          "state": "ready"
-        },
-        "session_id": null
-      },
-      {
-        "id": "wi-5",
-        "channel": "personal",
-        "project_id": "orbit",
-        "title": "Nightly export to object storage",
-        "body": "",
-        "state": "open",
-        "priority": 0,
-        "deps": [],
-        "discovered_from": "wi-2",
-        "discovered_by_session": "s-run",
-        "phase_plan_slug": null,
-        "closed_by_session": null,
-        "created_ms": -2000000,
-        "updated_ms": -2000000,
-        "readiness": {
-          "state": "ready"
-        },
-        "session_id": null
-      }
+      { "id": "orbit", "name": "orbit", "remote_url": "github.com/op/orbit" },
+      { "id": "tracon", "name": "tracon", "remote_url": "github.com/op/tracon" }
     ]
   },
   "/api/repos/recent": {
@@ -904,8 +691,7 @@
       }
     ]
   },
-  "/api/sessions/s-run/links": {"channel": "personal", "task": {"id": "wi-2", "title": "Add per-channel rate limits", "state": "open"}, "plan": {"session": null, "slug": "plan-rate-limits", "hash": "e1e1"}, "sessions": [{"id": "s-run", "phase": "execute", "state": "waiting_on_you", "end_reason": null, "continued_from": null, "created_ms": -2700000}], "reviews": [], "branch": "feat/rate-limits"},
-  "/api/work/wi-2/links": {"channel": "personal", "task": {"id": "wi-2", "title": "Add per-channel rate limits", "state": "open"}, "plan": {"session": null, "slug": "plan-rate-limits", "hash": "e1e1"}, "sessions": [{"id": "s-run", "phase": "execute", "state": "waiting_on_you", "end_reason": null, "continued_from": null, "created_ms": -2700000}], "reviews": [], "branch": "feat/rate-limits"},
+  "/api/sessions/s-run/links": {"channel": "personal", "plan": {"session": null, "slug": "plan-rate-limits", "hash": "e1e1"}, "sessions": [{"id": "s-run", "phase": "execute", "state": "waiting_on_you", "end_reason": null, "continued_from": null, "created_ms": -2700000}], "reviews": [], "branch": "feat/rate-limits"},
   "/api/usage": {
     "since_ms": -2592000000,
     "until_ms": null,

@@ -138,7 +138,7 @@ async fn serve_node(node_id: &str) -> Served {
                         "id": "0190aaaa-0000-7000-8000-00000000c0de",
                         "node_id": spec["node_id"].as_str().unwrap_or(&self_id),
                         "channel": spec["channel"],
-                        "work_item_id": spec["work_item_id"],
+                        "work_item_id": null,
                         "repo_path": spec["repo_path"],
                         "branch": spec["branch"].as_str().unwrap_or("feat/tracon-00000000c0de"),
                         "phase": spec["phase"],
@@ -304,7 +304,7 @@ async fn a_tracon_url_naming_another_node_is_refused_and_changes_nothing() {
         .await
         .unwrap();
     assert!(!out.status.success());
-    let out = tracon(&dir, &["work", "add", "nothing"])
+    let out = tracon(&dir, &["memory", "add", "nothing"])
         .env("TRACON_URL", &live.url)
         .output()
         .await
@@ -473,19 +473,17 @@ async fn a_state_dir_with_no_identity_writes_only_to_tracon_url() {
     assert!(has_token(&other).await);
 }
 
-// `tracon work start`: a thin client over `POST /api/sessions`, resolving
-// what the Composer resolves. The node's own start (readiness, plan, model,
-// forwarding to a peer) is tested where it lives; here the node answers the
-// post itself, so what is checked is what the CLI sent.
+// `tracon session start`: a thin client over `POST /api/sessions`. The
+// node's own start (model, forwarding to a peer) is tested where it lives;
+// here the node answers the post itself, so what is checked is what the CLI
+// sent.
 
 const PEER_A: &str = "ab12cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
 const PEER_B: &str = "ab12dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
-const REMOTE: &str = "https://github.com/example/widgets";
 
-/// A node holding a `widgets` project with a forge remote, two peers whose
-/// ids share a prefix (`homelab`, unreachable, and `bazzite`), and the
-/// CLI's state directory for it.
-async fn work_node(name: &str) -> (Served, PathBuf) {
+/// A node with two peers whose ids share a prefix (`homelab`, unreachable,
+/// and `bazzite`), and the CLI's state directory for it.
+async fn start_node(name: &str) -> (Served, PathBuf) {
     let (dir, id) = scratch_state(name);
     let node = serve_node(&id).await;
     let store = node.state.store();
@@ -499,42 +497,7 @@ async fn work_node(name: &str) -> (Served, PathBuf) {
     let mut bazzite = support::rows::node_row(PEER_B, "bazzite");
     bazzite.is_self = 0;
     store.put_node(&bazzite).unwrap();
-    store
-        .project_put(&tracon::store::ProjectRow {
-            id: "proj-widgets".into(),
-            channel: "personal".into(),
-            name: "widgets".into(),
-            remote_url: Some(REMOTE.into()),
-            created_ms: 1,
-        })
-        .unwrap();
     (node, dir)
-}
-
-/// A task on `personal`, in the project given; its full id.
-async fn task(node: &Served, title: &str, project: Option<&str>) -> String {
-    let v: serde_json::Value = reqwest::Client::new()
-        .post(format!("{}/api/work", node.url))
-        .json(&serde_json::json!({ "channel": "personal", "title": title, "project_id": project }))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    v["id"].as_str().unwrap().to_string()
-}
-
-async fn work_start(node: &Served, dir: &Path, args: &[&str]) -> (bool, String, String) {
-    let mut all = vec!["work", "start"];
-    all.extend_from_slice(args);
-    let out = tracon(dir, &all)
-        .env("TRACON_URL", &node.url)
-        .output()
-        .await
-        .unwrap();
-    let (stdout, stderr) = text(&out);
-    (out.status.success(), stdout, stderr)
 }
 
 fn posted(node: &Served) -> Vec<serde_json::Value> {
@@ -542,144 +505,58 @@ fn posted(node: &Served) -> Vec<serde_json::Value> {
 }
 
 #[tokio::test]
-async fn work_start_plans_a_task_without_a_plan_in_its_projects_repository() {
-    let (node, dir) = work_node("work-start-plan").await;
+async fn session_start_resolves_the_node_by_name_or_prefix_and_refuses_an_ambiguous_one() {
+    let (node, dir) = start_node("session-start-node").await;
     node.answer_sessions.store(true, Ordering::SeqCst);
-    let id = task(&node, "supervise plugins", Some("proj-widgets")).await;
+    let cwd = state::scratch("cli-start-nowhere");
 
-    let (ok, stdout, stderr) = work_start(&node, &dir, &[&id[..8]]).await;
-    assert!(ok, "{stderr}");
-    let sent = posted(&node);
-    assert_eq!(sent.len(), 1);
-    let spec = sent[0].as_object().unwrap();
-    assert_eq!(spec["channel"], "personal");
-    assert_eq!(spec["repo_path"], REMOTE);
-    assert_eq!(spec["work_item_id"], id.as_str());
-    assert_eq!(spec["phase"], "plan");
-    for unset in [
-        "branch",
-        "base",
-        "model",
-        "harness",
-        "node_id",
-        "budget_tokens",
-    ] {
-        assert!(!spec.contains_key(unset), "{unset} was sent: {spec:?}");
-    }
-    assert!(stdout.contains("plan (no plan yet)"), "{stdout}");
-    assert!(
-        stdout.contains("node         scratch\n"),
-        "the node by name: {stdout}"
-    );
-    assert!(stdout.contains("feat/tracon-00000000c0de"), "{stdout}");
-    assert!(stdout.contains("m/bound"), "the resolved model: {stdout}");
-    assert!(
-        stdout.contains(&format!(
-            "{}/sessions/0190aaaa-0000-7000-8000-00000000c0de",
-            node.url
-        )),
-        "{stdout}"
-    );
-}
-
-#[tokio::test]
-async fn work_start_executes_once_a_plan_exists_on_the_latest_sessions_branch() {
-    let (node, dir) = work_node("work-start-execute").await;
-    node.answer_sessions.store(true, Ordering::SeqCst);
-    let id = task(&node, "supervise plugins", Some("proj-widgets")).await;
-    let store = node.state.store();
-    // A plan session, then a later one on another branch.
-    for (sid, branch, created) in [
-        ("s-old", "feat/old", 1_000),
-        ("s-new", "feat/plan-u2", 2_000),
-    ] {
-        let mut row = support::rows::session_row(sid, &node.state.node_id, "personal");
-        row.work_item_id = Some(id.clone());
-        row.branch = branch.into();
-        row.phase = "plan".into();
-        row.state = "ended".into();
-        row.created_ms = created;
-        store.insert_session(&row).unwrap();
-    }
-    // A plan slug whose document is gone is no plan.
-    let slug = tracon::corpus::work::plan_slug(&id);
-    store
-        .conn()
-        .execute(
-            "UPDATE work_item SET phase_plan_slug = ?1 WHERE id = ?2",
-            [&slug, &id],
-        )
-        .unwrap();
-    let (ok, _, stderr) = work_start(&node, &dir, &[&id]).await;
-    assert!(ok, "{stderr}");
-    assert_eq!(posted(&node)[0]["phase"], "plan");
-
-    support::rows::stored_document(store, "personal", &slug, "# Plan\n\nDo it.", false);
-
-    let (ok, stdout, stderr) = work_start(&node, &dir, &[&id[..8]]).await;
-    assert!(ok, "{stderr}");
-    let spec = &posted(&node)[1];
-    assert_eq!(spec["phase"], "execute");
-    assert_eq!(spec["branch"], "feat/plan-u2");
-    assert!(stdout.contains("execute (the task has a plan)"), "{stdout}");
-    assert!(stdout.contains("feat/plan-u2"), "{stdout}");
-
-    // What is given wins over what is found.
-    let (ok, _, stderr) = work_start(
+    let (ok, stdout, stderr) = session_start(
         &node,
         &dir,
-        &[
-            &id[..8],
-            "--phase",
-            "plan",
-            "--branch",
-            "feat/again",
-            "--base",
-            "develop",
-            "--model",
-            "m/a",
-            "--harness",
-            "native",
-            "--budget",
-            "5000",
-        ],
+        &cwd,
+        None,
+        &["go", "--repo", "github.com/o/r", "--node", "BAZZITE"],
     )
     .await;
-    assert!(ok, "{stderr}");
-    let spec = &posted(&node)[2];
-    assert_eq!(spec["phase"], "plan");
-    assert_eq!(spec["branch"], "feat/again");
-    assert_eq!(spec["base"], "develop");
-    assert_eq!(spec["model"], "m/a");
-    assert_eq!(spec["harness"], "native");
-    assert_eq!(spec["budget_tokens"], 5000);
-}
-
-#[tokio::test]
-async fn work_start_resolves_the_node_by_name_or_prefix_and_refuses_an_ambiguous_one() {
-    let (node, dir) = work_node("work-start-node").await;
-    node.answer_sessions.store(true, Ordering::SeqCst);
-    let id = task(&node, "supervise plugins", Some("proj-widgets")).await;
-
-    let (ok, stdout, stderr) = work_start(&node, &dir, &[&id[..8], "--node", "BAZZITE"]).await;
     assert!(ok, "{stderr}");
     assert_eq!(posted(&node)[0]["node_id"], PEER_B);
     assert!(stdout.contains("node         bazzite\n"), "{stdout}");
     assert!(!stderr.contains("not reachable"), "{stderr}");
 
-    let (ok, _, stderr) = work_start(&node, &dir, &[&id[..8], "--node", "ab12c"]).await;
+    let (ok, _, stderr) = session_start(
+        &node,
+        &dir,
+        &cwd,
+        None,
+        &["go", "--repo", "github.com/o/r", "--node", "ab12c"],
+    )
+    .await;
     assert!(ok, "{stderr}");
     assert_eq!(posted(&node)[1]["node_id"], PEER_A);
     assert!(stderr.contains("node homelab is not reachable"), "{stderr}");
 
-    let (ok, _, stderr) = work_start(&node, &dir, &[&id[..8], "--node", "self"]).await;
+    let (ok, _, stderr) = session_start(
+        &node,
+        &dir,
+        &cwd,
+        None,
+        &["go", "--repo", "github.com/o/r", "--node", "self"],
+    )
+    .await;
     assert!(ok, "{stderr}");
     assert_eq!(posted(&node)[2]["node_id"], node.state.node_id.as_str());
 
     // A node is also found by the generated name the node's own pages and
     // messages give it.
     let generated = tracon::names::node(PEER_B, None);
-    let (ok, _, stderr) = work_start(&node, &dir, &[&id[..8], "--node", &generated]).await;
+    let (ok, _, stderr) = session_start(
+        &node,
+        &dir,
+        &cwd,
+        None,
+        &["go", "--repo", "github.com/o/r", "--node", &generated],
+    )
+    .await;
     assert!(ok, "{stderr}");
     assert_eq!(posted(&node)[3]["node_id"], PEER_B);
 
@@ -687,7 +564,14 @@ async fn work_start_resolves_the_node_by_name_or_prefix_and_refuses_an_ambiguous
         ("ab12", "names more than one node"),
         ("nowhere", "no node \"nowhere\""),
     ] {
-        let (ok, _, stderr) = work_start(&node, &dir, &[&id[..8], "--node", text]).await;
+        let (ok, _, stderr) = session_start(
+            &node,
+            &dir,
+            &cwd,
+            None,
+            &["go", "--repo", "github.com/o/r", "--node", text],
+        )
+        .await;
         assert!(!ok, "{text}");
         assert!(stderr.contains(says), "{stderr}");
         assert!(
@@ -702,73 +586,24 @@ async fn work_start_resolves_the_node_by_name_or_prefix_and_refuses_an_ambiguous
     );
 }
 
-#[tokio::test]
-async fn work_start_without_a_project_needs_repo_and_json_prints_the_row() {
-    let (node, dir) = work_node("work-start-repo").await;
-    node.answer_sessions.store(true, Ordering::SeqCst);
-    let id = task(&node, "loose task", None).await;
-
-    let (ok, _, stderr) = work_start(&node, &dir, &[&id[..8]]).await;
-    assert!(!ok);
-    assert!(
-        stderr.contains("has no project") && stderr.contains("--repo"),
-        "{stderr}"
-    );
-    assert!(posted(&node).is_empty());
-
-    let (ok, stdout, stderr) = work_start(
-        &node,
-        &dir,
-        &[
-            &id[..8],
-            "--repo",
-            "https://github.com/example/other",
-            "--json",
-        ],
-    )
-    .await;
-    assert!(ok, "{stderr}");
-    assert_eq!(
-        posted(&node)[0]["repo_path"],
-        "https://github.com/example/other"
-    );
-    let row: serde_json::Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(row["id"], "0190aaaa-0000-7000-8000-00000000c0de");
-    assert_eq!(row["work_item_id"], id.as_str());
-}
-
-#[tokio::test]
-async fn work_start_prints_the_nodes_refusal_and_fails() {
-    let (node, dir) = work_node("work-start-refused").await;
-    let id = task(&node, "supervise plugins", Some("proj-widgets")).await;
-
-    // The node itself answers: execute on a task with no plan.
-    let (ok, stdout, stderr) = work_start(
-        &node,
-        &dir,
-        &[&id[..8], "--phase", "execute", "--model", "m/a"],
-    )
-    .await;
-    assert!(!ok, "{stdout}");
-    assert_eq!(posted(&node).len(), 1);
-    assert!(
-        stderr.contains("execute needs a plan: run a plan session for this task first"),
-        "{stderr}"
-    );
-    assert!(!stdout.contains("started"), "{stdout}");
-}
-
 /// A start whose node could not say whether its peer made the session is
 /// sent once more with the same request id, which cannot make a second one;
-/// every start carries one, a given `--request-id` as given.
+/// every start carries one of its own.
 #[tokio::test]
-async fn work_start_retries_an_unknown_outcome_with_the_same_request_id() {
-    let (node, dir) = work_node("work-start-unknown-once").await;
+async fn session_start_retries_an_unknown_outcome_with_the_same_request_id() {
+    let (node, dir) = start_node("session-start-unknown-once").await;
     node.answer_sessions.store(true, Ordering::SeqCst);
-    let id = task(&node, "supervise plugins", Some("proj-widgets")).await;
+    let cwd = state::scratch("cli-start-nowhere");
     node.unknown.store(1, Ordering::SeqCst);
 
-    let (ok, stdout, stderr) = work_start(&node, &dir, &[&id[..8], "--node", "bazzite"]).await;
+    let (ok, stdout, stderr) = session_start(
+        &node,
+        &dir,
+        &cwd,
+        None,
+        &["go", "--repo", "github.com/o/r", "--node", "bazzite"],
+    )
+    .await;
     assert!(ok, "{stderr}");
     let sent = posted(&node);
     assert_eq!(sent.len(), 2, "{sent:?}");
@@ -779,44 +614,42 @@ async fn work_start_retries_an_unknown_outcome_with_the_same_request_id() {
     assert!(stderr.contains(&request_id), "{stderr}");
     assert!(stdout.contains("started 0190aaaa"), "{stdout}");
 
-    // A fresh start is a fresh request; a given id is sent as given.
-    let (ok, _, stderr) = work_start(&node, &dir, &[&id[..8], "--node", "bazzite"]).await;
-    assert!(ok, "{stderr}");
-    assert_ne!(posted(&node)[2]["request_id"], request_id.as_str());
-    let (ok, _, stderr) = work_start(
+    // A fresh start is a fresh request.
+    let (ok, _, stderr) = session_start(
         &node,
         &dir,
-        &[&id[..8], "--node", "bazzite", "--request-id", "given-1"],
+        &cwd,
+        None,
+        &["go", "--repo", "github.com/o/r", "--node", "bazzite"],
     )
     .await;
     assert!(ok, "{stderr}");
-    assert_eq!(posted(&node)[3]["request_id"], "given-1");
+    assert_ne!(posted(&node)[2]["request_id"], request_id.as_str());
 }
 
 /// Still unknown after the retry: the start fails, and says how to check
 /// and how to retry without starting a second session.
 #[tokio::test]
-async fn work_start_that_stays_unknown_names_the_check_and_the_safe_retry() {
-    let (node, dir) = work_node("work-start-unknown").await;
+async fn session_start_that_stays_unknown_names_the_check_and_the_safe_retry() {
+    let (node, dir) = start_node("session-start-unknown").await;
     node.answer_sessions.store(true, Ordering::SeqCst);
-    let id = task(&node, "supervise plugins", Some("proj-widgets")).await;
+    let cwd = state::scratch("cli-start-nowhere");
     node.unknown.store(usize::MAX, Ordering::SeqCst);
 
-    let (ok, stdout, stderr) = work_start(&node, &dir, &[&id[..8], "--node", "bazzite"]).await;
+    let (ok, stdout, stderr) = session_start(
+        &node,
+        &dir,
+        &cwd,
+        None,
+        &["go", "--repo", "github.com/o/r", "--node", "bazzite"],
+    )
+    .await;
     assert!(!ok, "{stdout}");
     let sent = posted(&node);
     assert_eq!(sent.len(), 2, "one retry, no more: {sent:?}");
     let request_id = sent[0]["request_id"].as_str().unwrap();
     assert_eq!(sent[1]["request_id"], request_id);
-    let task_name = tracon::names::task(&id);
-    assert!(
-        stderr.contains(&format!("tracon work show {task_name} --channel personal")),
-        "{stderr}"
-    );
-    assert!(
-        stderr.contains(&format!("--request-id {request_id}")),
-        "{stderr}"
-    );
+    assert!(stderr.contains("Look for it in Sessions"), "{stderr}");
     assert!(stderr.contains("may still be created"), "{stderr}");
     assert!(!stdout.contains("started"), "{stdout}");
 }
@@ -872,7 +705,7 @@ fn checkout(name: &str, remotes: &[(&str, &str)]) -> PathBuf {
 
 #[tokio::test]
 async fn session_start_sends_the_prompt_and_every_choice_and_prints_the_session() {
-    let (node, dir) = work_node("session-start-flags").await;
+    let (node, dir) = start_node("session-start-flags").await;
     node.answer_sessions.store(true, Ordering::SeqCst);
     let elsewhere = state::scratch("cli-session-start-nowhere");
 
@@ -945,7 +778,7 @@ async fn session_start_sends_the_prompt_and_every_choice_and_prints_the_session(
 
 #[tokio::test]
 async fn session_start_reads_the_prompt_from_stdin_and_the_repository_from_the_checkout() {
-    let (node, dir) = work_node("session-start-cwd").await;
+    let (node, dir) = start_node("session-start-cwd").await;
     node.answer_sessions.store(true, Ordering::SeqCst);
     let here = checkout(
         "origin",
@@ -971,7 +804,7 @@ async fn session_start_reads_the_prompt_from_stdin_and_the_repository_from_the_c
 
 #[tokio::test]
 async fn session_start_with_no_forge_remote_here_names_the_repo_flag() {
-    let (node, dir) = work_node("session-start-no-remote").await;
+    let (node, dir) = start_node("session-start-no-remote").await;
     node.answer_sessions.store(true, Ordering::SeqCst);
     let cases = [
         (
@@ -1016,7 +849,7 @@ async fn session_start_with_no_forge_remote_here_names_the_repo_flag() {
 
 #[tokio::test]
 async fn session_start_prints_the_nodes_refusal_and_fails() {
-    let (node, dir) = work_node("session-start-refused").await;
+    let (node, dir) = start_node("session-start-refused").await;
     let elsewhere = state::scratch("cli-session-start-refused-cwd");
 
     // A budget below zero is no budget; the node says so.

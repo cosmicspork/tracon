@@ -230,9 +230,9 @@ async fn a_due_schedule_starts_an_ordinary_session_that_says_so() {
     assert!(runs[0]["detail"].as_str().unwrap().contains("still going"));
 }
 
-/// A run in the plan phase starts on its prompt: no task is made to hold it.
+/// A run in the plan phase starts on its prompt.
 #[tokio::test]
-async fn a_schedule_in_the_plan_phase_leaves_no_task() {
+async fn a_schedule_in_the_plan_phase_starts_a_plan_session() {
     state::isolate();
     let h = Harness::new(Some(MODELS)).await;
     let s = add(
@@ -253,13 +253,6 @@ async fn a_schedule_in_the_plan_phase_leaves_no_task() {
     let row = h.state.store().get_session(session).unwrap().unwrap();
     assert_eq!(row.phase, "plan");
     assert_eq!(row.work_item_id, None);
-    let items: i64 = h
-        .state
-        .store()
-        .conn()
-        .query_row("SELECT COUNT(*) FROM work_item", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(items, 0);
 }
 
 #[tokio::test]

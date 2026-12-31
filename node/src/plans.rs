@@ -3,16 +3,15 @@
 //!
 //! A plan belongs to the session that wrote it (`store::session_plan`) and is
 //! found again along the lineage: a session's own plan, or that of the
-//! nearest session it continues. A session picked up on a task rather than
-//! continued finds the latest plan a session of that task wrote. A plan an
-//! older release wrote as the document `plan-<item id>` is still read, for an
-//! item whose `phase_plan_slug` names it; nothing writes that slug now.
+//! nearest session it continues. Work an older release started on a task it
+//! kept (`store::tasks`) finds that task's plan too: the latest a session of
+//! it wrote, or the document `plan-<task id>` from before plans belonged to a
+//! session.
 
 use serde::Serialize;
-use tracon_sync::work::WorkItem;
 
 use crate::store::session_plan::SessionPlanRow;
-use crate::store::{Store, StoreError};
+use crate::store::{tasks::StoredTask, Store, StoreError};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
@@ -45,16 +44,16 @@ impl From<SessionPlanRow> for Plan {
     }
 }
 
-/// The plan of the item: the latest a session of it wrote, or an older
+/// The plan of a stored task: the latest a session of it wrote, or an older
 /// release's document.
-pub fn of_item(store: &Store, item: &WorkItem) -> Result<Option<Plan>> {
-    if let Some(row) = store.item_plan(&item.id)? {
+pub fn of_task(store: &Store, task: &StoredTask) -> Result<Option<Plan>> {
+    if let Some(row) = store.item_plan(&task.id)? {
         return Ok(Some(row.into()));
     }
-    let Some(slug) = item.phase_plan_slug.as_deref() else {
+    let Some(slug) = task.plan_slug.as_deref() else {
         return Ok(None);
     };
-    Ok(store.doc_get(&item.channel, slug)?.map(|doc| Plan {
+    Ok(store.doc_get(&task.channel, slug)?.map(|doc| Plan {
         session: None,
         slug: Some(doc.slug),
         hash: doc.hash,
@@ -62,17 +61,15 @@ pub fn of_item(store: &Store, item: &WorkItem) -> Result<Option<Plan>> {
     }))
 }
 
-/// The plan a session is to work from: its lineage's, else its item's.
-/// `session` may be the one a new session will continue.
-pub fn find(store: &Store, session: Option<&str>, item: Option<&str>) -> Result<Option<Plan>> {
-    if let Some(row) = match session {
-        Some(id) => store.lineage_plan(id)?,
-        None => None,
-    } {
+/// The plan `session` is to work from: its lineage's, else that of the task
+/// an older release started the work on. `session` may be the one a new
+/// session will continue.
+pub fn find(store: &Store, session: &str) -> Result<Option<Plan>> {
+    if let Some(row) = store.lineage_plan(session)? {
         return Ok(Some(row.into()));
     }
-    match item.map(|id| store.work_get(id)).transpose()?.flatten() {
-        Some(item) => of_item(store, &item),
+    match store.session_task(session)? {
+        Some(task) => of_task(store, &task),
         None => Ok(None),
     }
 }
@@ -103,9 +100,7 @@ pub async fn write(
     manager.record_event(
         &session.id,
         crate::session::state::event_kind::PLAN_ARTIFACT,
-        serde_json::json!({
-            "hash": row.hash, "body": row.body, "work_item_id": session.work_item_id,
-        }),
+        serde_json::json!({ "hash": row.hash, "body": row.body }),
     );
     manager.phase_done(&session.id).await;
     Ok(row.into())

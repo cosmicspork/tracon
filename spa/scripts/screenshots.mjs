@@ -20,7 +20,6 @@ mkdirSync(out, { recursive: true })
 const shots = [
   { path: '/', name: 'home' },
   { path: '/sessions/s-run', name: 'session' },
-  { path: '/tasks', name: 'work' },
   { path: '/settings#everywhere', name: 'nodes' },
   { path: '/settings#channels', name: 'settings' },
 ]

@@ -202,7 +202,12 @@ async fn answer(
         return Json(reply(&id, Err(error))).into_response();
     };
     let from = &served.from;
-    let outcome = if !from.manifest.calls_node(method) {
+    let retired = super::manifest::RETIRED_NODE_METHODS
+        .iter()
+        .find(|(m, _)| *m == method);
+    let outcome = if let Some((_, why)) = retired {
+        Err(Error::new(METHOD_NOT_FOUND, format!("{method} is {why}")))
+    } else if !from.manifest.calls_node(method) {
         let known = super::manifest::NODE_METHODS
             .iter()
             .any(|(m, _)| *m == method);

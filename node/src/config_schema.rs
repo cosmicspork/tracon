@@ -357,11 +357,6 @@ const SHARED: &[KeySpec] = &[
     live("sandbox.approved_images"),
     live("sandbox.build"),
     live("sandbox.egress"),
-    // [work]
-    live("work.default_priority"),
-    // [[work.priority]]
-    live("work.priority.name"),
-    live("work.priority.value"),
     // [upstreams]
     live("upstreams.preparation"),
     // [[upstreams.host]]

@@ -128,8 +128,8 @@ boundaried session the run of every channel. On the operator router,
 the operator, anything else presents the token.
 
 **Review was absent by surface; now it names its worktree.** The first cut left
-`submit_review` and `work_close` out, on the reasoning that review needs a
-worktree the node made and closing ends the session holding the item. The first
+`submit_review` out, on the reasoning that review needs a
+worktree the node made. That
 was narrower than it read: the gate was only that an attachment's row carries no
 worktree. So the harness names one, and the node accepts it when the
 repository (the worktree's common git directory, not the worktree's own path)
@@ -138,18 +138,8 @@ diff editor, and publishing read it from there. Checks are skipped, because the
 operator's toolchain is where the operator runs them. The `[review]` cap on lines and files
 applies all the same, before anything else runs. Ownership is by channel
 rather than by session, since an attachment that idles out comes back as a new
-session. `work_close` takes an id, and refuses an item a running session holds,
-since closing it would end that session. What stays absent is `review_verdict`,
+session. What stays absent is `review_verdict`,
 which belongs to a review session the node starts.
-
-**The ledger was write-once; now it is kept.** With only `work_ready`,
-`work_discover` and `work_close`, a harness could not read a blocked or closed
-item, fix a title, reprioritise, or undo a mistaken item, and making the ledger
-the source of truth meant going around the broker to the operator API.
-`work_list`/`work_show` read it (by `project` name or a `worktree`), and
-`work_update`/`work_delete` change it after the operator allows each call. Every
-id is resolved on the caller's channel, which also closed a gap where
-`work_close` would close an item on any channel by id.
 
 **Review could only open a change; now it can update one.** An external
 harness most often works on a branch that already has a pull or merge request

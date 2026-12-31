@@ -99,46 +99,6 @@ async fn session_start_json_keeps_its_fields_and_their_types() {
     assert!(row["work_item_id"].is_null(), "{row}");
 }
 
-#[tokio::test]
-async fn work_start_json_keeps_its_fields_and_their_types() {
-    let h = node().await;
-    let item = tracon::corpus::work::create(
-        &h.store,
-        &h.bus,
-        h.manager.node_id(),
-        tracon::corpus::work::NewWork {
-            channel: "personal".into(),
-            project_id: None,
-            title: "supervise plugins".into(),
-            body: String::new(),
-            deps: Vec::new(),
-            priority: 0,
-            discovered_from: None,
-            discovered_by_session: None,
-            discovered_by_lane: None,
-            origin_plugin: None,
-            origin_ref: None,
-        },
-    )
-    .unwrap();
-    // What `work start` posts: the task, its phase and a request id.
-    let row = start(
-        &h,
-        json!({
-            "channel": "personal",
-            "repo_path": "forge.invalid/o/r",
-            "model": "m/a",
-            "work_item_id": item.id,
-            "phase": "plan",
-            "request_id": "0190aaaa-0000-7000-8000-0000000000bb",
-        }),
-    )
-    .await;
-    assert_session_start_shape(&row);
-    assert_eq!(row["work_item_id"], json!(item.id), "{row}");
-    assert_eq!(row["phase"], "plan", "{row}");
-}
-
 /// `data show <export> --jsonl` prints the export's records unchanged, one
 /// per line: their shape is the data contract's, governed by its own tests
 /// and versioning rule (`docs/reference/data-contract.md`), not a second

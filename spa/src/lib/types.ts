@@ -95,8 +95,6 @@ export interface NodeInfo {
   models_probe_failure?: ProbeFailure | null
   /** The channel this node prefers the composer to start on; only on the serving node's row. */
   default_channel?: string | null
-  /** How the ledger names priorities; only on the serving node's row, absent from older builds. */
-  work?: WorkPriorities
   /** The release the node runs. Absent from older builds. */
   application_version?: string | null
   /**
@@ -460,7 +458,6 @@ export interface TransferImport {
   /** For a move: the session it took over, and whether that one is closed yet. */
   source_session?: string | null
   continued_from?: string | null
-  work_item_id?: string | null
   project_id?: string | null
   source_close?: 'closed' | 'not_closed' | 'queued' | 'not_sent' | null
   /** For a fork: the session it was forked from, and whether that one has
@@ -481,8 +478,6 @@ export interface ForkRequest {
   memories?: string[]
   model?: string
   budget_tokens?: number
-  work_item_id?: string
-  new_item?: { title: string; body?: string }
   /** A fork on another node is sent the source's whole log and transcript too (capped, redacted). */
   send_transcript?: boolean
 }
@@ -496,7 +491,6 @@ export type ForkResult =
       head_sha: string
       branch: string
       workspace_id: string
-      work_item_id: string | null
     }
   | {
       delivery: 'mesh_queued'
@@ -681,8 +675,6 @@ export interface PermissionIntent {
   channel: string | null
   phase: string | null
   branch: string | null
-  work_item_id: string | null
-  work_item_title: string | null
   /** The state of the session that raised it; a request whose session ended
    *  can no longer reach a running harness, whatever is answered. */
   session_state: SessionState | null
@@ -1429,67 +1421,11 @@ export function reviewVerdict(r: Review): AiVerdict | null {
   }
 }
 
-/** One named priority: the ledger stores `value`, and higher runs first. */
-export interface PriorityLevel {
-  name: string
-  value: number
-}
-
-/** The node's priority names, highest first; empty means plain numbers. */
-export interface WorkPriorities {
-  priority_levels: PriorityLevel[]
-  default_priority: number
-}
-
-/** A repository the node knows on a channel, with how much of the ledger is its. */
+/** A repository the node knows on a channel. */
 export interface Project {
   id: string
   name: string
   remote_url: string | null
-  open: number
-  total: number
-}
-
-/** A work item as the node keeps it; `deps` are the ids it waits on. */
-export interface WorkItem {
-  id: string
-  channel: string
-  project_id: string | null
-  title: string
-  body: string
-  state: 'open' | 'closed'
-  priority: number
-  deps: string[]
-  discovered_from: string | null
-  discovered_by_session: string | null
-  /** The lane of the harness outside the boundary that recorded the item, if one did. */
-  discovered_by_lane?: string | null
-  /** The plugin that created the item through the node's `work/create`. */
-  origin_plugin?: string | null
-  /** That plugin's own reference for the item; opaque to the node. */
-  origin_ref?: string | null
-  /** The document an older release wrote the item's plan as; `planned` says whether it has one. */
-  phase_plan_slug: string | null
-  closed_by_session: string | null
-  /** The change the item's work was last published as. */
-  change_url?: string | null
-  /** The candidate that change carries: what a merge is of. */
-  change_candidate?: string | null
-  /** Where the change stands on its forge. */
-  change_state?: 'published' | 'merged' | 'closed' | null
-  created_ms: number
-  updated_ms: number
-}
-
-export type Blocker = { kind: 'open'; id: string } | { kind: 'unknown'; id: string } | { kind: 'cycle' }
-export type Readiness = { state: 'ready' } | { state: 'blocked'; by: Blocker[] } | { state: 'closed' }
-
-/** The ledger view: the item, its derived readiness, and the session holding it. */
-export type WorkView = WorkItem & {
-  readiness: Readiness
-  session_id: string | null
-  /** A plan was written for it, by a session of it or as an older release's document. */
-  planned?: boolean
 }
 
 export interface CeilingInfo {
@@ -1598,7 +1534,6 @@ export interface PushDevice {
 export interface PhaseBinding {
   model?: string
   budget_tokens?: number
-  requires_plan?: boolean
   /** Review only: per source, or one value for both. */
   trigger?: ReviewTrigger | Partial<Record<'session' | 'external', ReviewTrigger>>
 }
@@ -2768,12 +2703,10 @@ export interface SessionPlan {
   written_ms: number
 }
 
-/** Everything a session or a task is linked to, as recorded (`/api/sessions/{id}/links`,
- *  `/api/work/{id}/links`). A session of a task links as that task's work; a plain
- *  session as its lineage. Nothing derived: no next step. */
+/** Everything a session's lineage is linked to, as recorded (`/api/sessions/{id}/links`).
+ *  Nothing derived: no next step. */
 export interface WorkLinks {
   channel: string
-  task: { id: string; title: string; state: string } | null
   /** The plan, once it is written: the session that wrote it, or (`session` null) the
    *  document an older release wrote it as. */
   plan: { session: string | null; slug?: string; hash: string } | null

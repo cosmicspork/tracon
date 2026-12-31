@@ -324,14 +324,12 @@ by request and answer only: a WebSocket is not proxied.
 ### A plugin calling the node
 
 A plugin can call the node back, as itself, for what it cannot do alone: put a card in
-front of you, push you a notification, use another plugin's tool, or create, read and follow
-work items on its channel's ledger. It names the
+front of you, push you a notification, or use another plugin's tool. It names the
 methods it calls in its manifest, and the install card lists them under **Calls the
 node**:
 
 ```toml
-node_methods = ["approval/request", "approval/status", "approval/withdraw", "notify", "tools/call",
-                "work/create", "work/show", "work/list", "events/subscribe"]
+node_methods = ["approval/request", "approval/status", "approval/withdraw", "notify", "tools/call"]
 ```
 
 A plugin that names any is started with `--node-socket <path>` as well: a socket the node
@@ -380,35 +378,17 @@ or a `work/*` call),
   policy and the callee's `[[plugin]]` entry, logged on the channel's external log under
   `plugin:<name>`. One that would be asked is refused, naming the allow that would let it
   run, unless the plugin passes `hold`.
-- **`hold`**, on any of the policy-decided methods (`tools/call`, `work/*`,
-  `events/subscribe`), has a call that would be asked put to you as an agent's is,
+- **`hold`**, on `tools/call`, has a call that would be asked put to you as an agent's is,
   instead of refused: the plugin gets an `approval_id` at once, with `request_key` and
   `expires_secs` as on `approval/request` and `on_behalf` too. The card shows the callee's
   preview and takes your edit; once you allow it, the node runs the call as the plugin,
   with your edit, and the plugin reads the outcome and the call's `result` with
   `approval/status`. A denial is never turned into a card, and a grant naming the call
   still allows it with no card.
-- **`work/create`** creates a work item on the plugin's channel: `title`, and optionally
-  `body`, `priority` (a level's name or a number), `project` (a repository's remote URL,
-  which resolves to the project a session there would use, or a project's name or id)
-  and `origin_ref` (the plugin's own reference for it, up to 256 bytes, which the node
-  keeps and never reads). The node stamps the item with the plugin's name as its origin,
-  from the socket, and the task page shows "Created by plugin `<name>`". **`work/show`**
-  and **`work/list`** return what the `work_show` and `work_list` tools return on the
-  plugin's channel; `work/list` also takes `origin: "self"` for only the items this
-  plugin created. All three are decided by the signed policy as `work_create`,
-  `work_show` and `work_list`, with the plugin's name as the `plugin` argument, logged
-  like `tools/call`, and held only with `hold`. The shipped working agreements (from bundle v30)
-  allow them.
-- **`events/subscribe`** takes `topics` (`["work"]`), a `cursor` (`null` to start from
-  now) and `wait_secs` (at most 45), and returns as soon as an item the plugin created
-  on its channel changes, here or on a peer: when it is created, edited, taken by a
-  session, planned, published, merged, closed or deleted. Each event carries the whole
-  item as `work/show` renders it, and changes to one item since the cursor come as one.
-  The cursor is the node's own and survives restarts for a week; an older one, or one
-  from another node, is refused with `data.reason = "cursor_expired"`, and the plugin
-  resyncs with `work/list { origin: "self" }`. Decided by policy as `events_subscribe`,
-  which the shipped working agreements allow from bundle v31.
+
+`work/create`, `work/show`, `work/list` and `events/subscribe` went with the node's tasks.
+A plugin whose manifest names one still installs and runs; a call to one is refused with
+`-32601`, saying Workboard keeps tasks now.
 
 ### SQL
 

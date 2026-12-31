@@ -1,6 +1,6 @@
 <script lang="ts">
   // A plain session is the default: its first message is queued after the
-  // harness starts. Creating durable work items and plans is explicit.
+  // harness starts. Writing a plan first is explicit.
   //
   // The prompt, then one bar of segments: each choice a start makes, left to
   // right in the order they depend on each other, each opening its own
@@ -39,7 +39,7 @@
   import { preparationBlock } from '../lib/preparation'
   import { cannotWork, headline, unready } from '../lib/readiness'
   import { eligibleNodes, harnessChoice, harnessTag, modelsForChannel, nodeHarnesses, nodeReadiness } from '../lib/nodes'
-  import { defaultRepo, managedFor, projectRepo, repoLabel } from '../lib/repo'
+  import { defaultRepo, managedFor, repoLabel } from '../lib/repo'
   import { StartRequest } from '../lib/requestId'
   import { router } from '../lib/router.svelte'
   import { atOnce, defaultRuntime, limitsLine, nodeFit, nodeLimits, offeredRuntimes, runsOnLabel, runtimeChoiceText, runtimeVisible, shortOf, tierName } from '../lib/runtimes'
@@ -47,19 +47,15 @@
   import { startBlock, startLabel as startLabelFor } from '../lib/composerStart'
   import { defaultWhen, ruleOf, whenLabel, type WhenForm } from '../lib/schedules'
   import type { Prefill } from '../lib/prefill'
-  import type { ManagedRepo, NodeInfo, PreparationPreview as Preparation, RepoNeeds, RepoReadiness, WorkView } from '../lib/types'
+  import type { ManagedRepo, NodeInfo, PreparationPreview as Preparation, RepoNeeds, RepoReadiness } from '../lib/types'
 
   let {
-    item = null,
-    phase = $bindable('execute'),
     preferredNodeId = null,
     preferredChannel = null,
     labels = false,
     prefill = null,
     ontargetchange = undefined,
   }: {
-    item?: WorkView | null
-    phase?: 'plan' | 'execute'
     preferredNodeId?: string | null
     preferredChannel?: string | null
     /** Show every segment's label at once (the first task, before any session). */
@@ -92,7 +88,6 @@
   const scheduling = $derived(when.mode !== 'now')
   let busy = $state(false)
   let error = $state<string | null>(null)
-  let savedItem = $state<string | null>(null)
   let structured = $state(false)
   // A coordinator: no repository or branch, and a second budget its sessions share.
   let coordinator = $state(false)
@@ -137,13 +132,8 @@
     alsoRead = reads.filter((r) => r !== read)
   }
   let modelQuery = $state('')
-  // The phase an item was sent here to start: the mode segment's default.
-  const initialPhase = phase
   // The channel first settled on: the channel segment's default.
   let initialChannel = $state<string | null>(null)
-  $effect(() => {
-    if (item) structured = true
-  })
 
   // An archived channel takes no new sessions, so it is not offered.
   const channelNames = $derived(store.channels.filter((c) => !c.archived).map((c) => c.name))
@@ -160,7 +150,7 @@
   const atCeiling = $derived(channelInfo?.ceiling.state === 'at')
   const blocked = $derived(selectedNode === null)
   const offline = $derived(store.connectionLost)
-  const sessionPhase = $derived<'plan' | 'execute' | 'coordinator'>(coordinator ? 'coordinator' : structured ? phase : 'execute')
+  const sessionPhase = $derived<'plan' | 'execute' | 'coordinator'>(coordinator ? 'coordinator' : structured ? 'plan' : 'execute')
   const bound = $derived(phaseDefaults(channelInfo?.bindings, sessionPhase))
   const models = $derived(selectedNode ? modelsForChannel(selectedNode, channel, store.providers, channelInfo?.bindings) : [])
   const recentModels = $derived(recentModelValues(store.sessions.values()))
@@ -171,7 +161,6 @@
   // The one model the start runs for the phase it begins.
   const shownModel = $derived(resolvedModel({ chosen: model, bindings: channelInfo?.bindings, phase: sessionPhase, models }))
   const autoModel = $derived(resolvedModel({ chosen: '', bindings: channelInfo?.bindings, phase: sessionPhase, models }))
-  const needsPlan = $derived(structured && phase === 'execute' && item !== null && !item.planned)
   // This node's own answers about a checkout here: readiness says whether a
   // session could work in it at all, preparation whether it could even be
   // prepared. Either refusing holds Start; the node would refuse it anyway.
@@ -206,12 +195,11 @@
     !blocked &&
       !atCeiling &&
       !offline &&
-      !needsPlan &&
       notWorkable === null &&
       prepBlocked === null &&
       channel !== '' &&
       (hasRepo || coordinator) &&
-      (item !== null || prompt.trim() !== '') &&
+      prompt.trim() !== '' &&
       (model === '' || models.some((candidate) => candidate.value === model)) &&
       !busy,
   )
@@ -263,12 +251,8 @@
     repo = ''
   })
 
-  // The channel the node actually has; the item's own channel when there is one.
+  // The channel the node actually has.
   $effect(() => {
-    if (item) {
-      channel = item.channel
-      return
-    }
     if (!channel && channelNames.length) {
       channel = defaultChannel({
         names: channelNames,
@@ -291,31 +275,14 @@
       .then((d) => (managedRepos = d.managed))
       .catch(() => (managedRepos = []))
   })
-  // An item's project names its repository, and a link can, on any runner: a peer is sent the
-  // identity and clones it itself. Undefined while it is looked up, so the
-  // channel's last repository does not get there first.
-  let itemRepo = $state<string | null | undefined>(undefined)
+  // A link can name a repository, on any runner: a peer is sent the identity
+  // and clones it itself.
+  const linkedRepo = $derived(prefill?.repository ?? null)
   $effect(() => {
-    const current = item
-    if (!current?.project_id) {
-      itemRepo = prefill?.repository ?? null
-      return
-    }
-    itemRepo = undefined
-    api
-      .projects(current.channel)
-      .then((d) => {
-        if (item?.id === current.id) itemRepo = projectRepo(d.projects, current.project_id)
-      })
-      .catch(() => {
-        if (item?.id === current.id) itemRepo = null
-      })
+    if (linkedRepo && repo === '' && workspaceId === null) repo = linkedRepo
   })
   $effect(() => {
-    if (itemRepo && repo === '' && workspaceId === null) repo = itemRepo
-  })
-  $effect(() => {
-    if (!node?.is_self || repo !== '' || workspaceId !== null || !channel || managedRepos === null || itemRepo !== null)
+    if (!node?.is_self || repo !== '' || workspaceId !== null || !channel || managedRepos === null || linkedRepo !== null)
       return
     const last = defaultRepo(store.sessions.values(), node.id, channel, managedRepos)
     if (last) repo = last
@@ -368,7 +335,7 @@
   const segEls: Partial<Record<SegmentKey, HTMLButtonElement>> = $state({})
 
   const usage = $derived(usageText(channelInfo?.ceiling))
-  const modeValue = $derived(item ? phase : coordinator ? 'coordinator' : structured ? 'plan first' : 'session')
+  const modeValue = $derived(coordinator ? 'coordinator' : structured ? 'plan first' : 'session')
   const repoValue = $derived(
     workspaceId ? 'uploaded folder' : repo.trim() ? repoLabel(repo.trim()) : 'choose a repository',
   )
@@ -419,7 +386,7 @@
         label: SEGMENT_LABEL.mode,
         icon: sessionPhase === 'plan' ? ICON.plan_update : ICON.execute,
         value: modeValue,
-        changed: item ? phase !== initialPhase : structured || coordinator,
+        changed: structured || coordinator,
       },
     )
     // A coordinator works on no repository, so it has no repository or
@@ -454,9 +421,8 @@
         changed: alsoRead !== null,
       })
     }
-    // A task already on the board starts now; a plain prompt can be kept
-    // to start later or on a repeat.
-    if (!item && !workspaceId) {
+    // A prompt can be kept to start later or on a repeat.
+    if (!workspaceId) {
       out.push({
         key: 'when',
         label: SEGMENT_LABEL.when,
@@ -538,7 +504,6 @@
   }
 
   function pickChannel(name: string) {
-    if (item) return
     channel = name
     close()
   }
@@ -556,14 +521,10 @@
     model = value
     close()
   }
-  function pickMode(next: 'session' | 'plan' | 'execute' | 'coordinator') {
-    if (item) phase = next === 'plan' ? 'plan' : 'execute'
-    else {
-      coordinator = next === 'coordinator'
-      if (coordinator) when = defaultWhen()
-      structured = next === 'plan'
-      phase = structured ? 'plan' : 'execute'
-    }
+  function pickMode(next: 'session' | 'plan' | 'coordinator') {
+    coordinator = next === 'coordinator'
+    if (coordinator) when = defaultWhen()
+    structured = next === 'plan'
     close()
   }
 
@@ -575,10 +536,9 @@
     if (!ready) return
     busy = true
     error = null
-    savedItem = null
     openKey = null
     try {
-      if (scheduling && !item) {
+      if (scheduling) {
         const rule = ruleOf(when)
         if (typeof rule === 'string') throw new Error(rule)
         await api.createSchedule({
@@ -637,26 +597,19 @@
         router.go(`/sessions/${session.id}`)
         return
       }
-      const lines = prompt.trim().split('\n')
       // Named only when changed here: otherwise the node takes its repository's default.
       const readsField = alsoRead === null ? {} : { also_read: alsoRead }
       // A start the node could not answer for keeps its request id, so
       // pressing start again finds the session if it was made.
-      const create = (spec: Parameters<typeof api.createSession>[0]) =>
-        api.createSession({ ...spec, request_id: startRequest.idFor(spec) })
-      const session = item
-        ? await create({ ...common, ...readsField, work_item_id: item.id })
-        : structured
-          ? (await api.compose({ ...common, phase: 'plan', title: lines[0], body: lines.slice(1).join('\n').trim() })).session
-          : await create({ ...common, ...readsField, initial_prompt: prompt.trim() })
+      const spec = { ...common, ...readsField, initial_prompt: prompt.trim() }
+      const session = await api.createSession({ ...spec, request_id: startRequest.idFor(spec) })
       startRequest.settle(null)
-      if (!item) rememberChannel(channel)
+      rememberChannel(channel)
       await store.refetch()
       router.go(`/sessions/${session.id}`)
     } catch (e) {
       error = e instanceof Error ? e.message : String(e)
       startRequest.settle(e instanceof ApiError ? e.kind : null)
-      if (e instanceof ApiError && e.workItemId) savedItem = e.workItemId
     } finally {
       busy = false
     }
@@ -678,7 +631,7 @@
 
   // The button always names its action; a reason it can't be pressed is
   // shown where the problem is, and describes the button (#1578).
-  const startLabel = $derived(startLabelFor({ busy, scheduling, item: !!item, coordinator, phase, structured }))
+  const startLabel = $derived(startLabelFor({ busy, scheduling, coordinator, structured }))
   const block = $derived(busy ? null : startBlock({ offline, atCeiling, hasRepo, coordinator, notWorkable, prepBlocked }))
   const uid = $props.id()
   const segId = (key: string) => `${uid}-seg-${key}`
@@ -695,7 +648,7 @@
               ? segId('usage')
               : segId('channel'),
   )
-  const plainStart = $derived(!busy && !offline && !atCeiling && (hasRepo || coordinator) && !notWorkable && !prepBlocked && !item)
+  const plainStart = $derived(!busy && !offline && !atCeiling && (hasRepo || coordinator) && !notWorkable && !prepBlocked)
   const modelRows = $derived.by(() => {
     const { recent, rest } = orderModels(filterModels(models, modelQuery), recentModels)
     return [...recent.map((m) => ({ ...m, recent: true })), ...rest.map((m) => ({ ...m, recent: false }))]
@@ -716,29 +669,19 @@
     {#if atCeiling && channelInfo?.ceiling.ceiling}
       <Banner tone="crit" icon={ICON.failed} class="cbanner" data-testid="ceiling"
         >{channel} is at its daily ceiling ({formatTokens(channelInfo.ceiling.ceiling)} tokens); new sessions are refused until {CEILING_RESETS}.
-        {#if !item && channelNames.length > 1}<button type="button" class="lnk" onclick={(e) => { e.stopPropagation(); toggle('channel') }}>Use another channel</button>{/if}</Banner
+        {#if channelNames.length > 1}<button type="button" class="lnk" onclick={(e) => { e.stopPropagation(); toggle('channel') }}>Use another channel</button>{/if}</Banner
       >
     {:else if local}
       <!-- Readiness is this node's answer about its own clone; a peer's is not
            readable from here. -->
-      <ReadinessBanner {channel} {repo} workItem={item?.id ?? null} bind:view={readiness} inbox />
+      <ReadinessBanner {channel} {repo} bind:view={readiness} inbox />
     {/if}
     {#if prepBlocked}
       <div id="{uid}-prepare" class="cbanner-wrap"><Banner tone="crit" icon={ICON.failed} class="cbanner"
         >{prepBlocked} · <button type="button" class="lnk" onclick={(e) => { e.stopPropagation(); toggle('repo') }}>show why</button></Banner
       ></div>
     {/if}
-    {#if needsPlan}
-      <Banner tone="crit" icon={ICON.failed} class="cbanner">This task has no plan yet: run a plan session first.</Banner>
-    {/if}
 
-    {#if item}
-      <div class="on-item">
-        <span class="lbl">{phase === 'plan' ? 'Plan' : 'Execute'}</span>
-        <span class="ttl">{item.title}</span>
-        <a href="/tasks/{item.id}">open task</a>
-      </div>
-    {:else}
       {#if prefill}
         <Banner tone="info" icon={ICON.fetch} class="cbanner" data-testid="prefilled"
           >Filled in by a link{#if prefill.origin}{' '}from <a class="lnk" href={prefill.origin} target="_blank" rel="noopener noreferrer">{new URL(prefill.origin).host}</a>{/if}. Read it before you start it.
@@ -757,7 +700,6 @@
         spellcheck="false"
         disabled={busy || offline}
       ></textarea>
-    {/if}
 
     <div class="bar">
       <div class="segrow" role="toolbar" aria-label="Start options">
@@ -870,13 +812,10 @@
       >
         {#if openKey === 'channel'}
           <div class="hd">Channel</div>
-          {#if item}
-            <p class="note">This task belongs to {item.channel}; it starts there.</p>
-          {/if}
           {#each channelNames as name (name)}
             {@const info = store.channels.find((c) => c.name === name)}
             {@const full = info?.ceiling.state === 'at'}
-            <button type="button" class="opt" class:sel={name === channel} disabled={item !== null && name !== channel} onclick={() => pickChannel(name)}>
+            <button type="button" class="opt" class:sel={name === channel} onclick={() => pickChannel(name)}>
               <span class="tick">{name === channel ? ICON.check_mark : ''}</span>
               <span
                 ><span class="nm">{name}</span>{#if full}<span class="sub crit">at its ceiling: refused until {CEILING_RESETS}</span>{:else if !info?.ceiling.ceiling}<span class="sub">no daily ceiling</span>{/if}</span
@@ -979,39 +918,25 @@
           </div>
         {:else if openKey === 'mode'}
           <div class="hd">Mode</div>
-          {#if item}
-            <button type="button" class="opt" class:sel={phase === 'plan'} onclick={() => pickMode('plan')}>
-              <span class="tick">{phase === 'plan' ? ICON.check_mark : ''}</span>
-              <span><span class="nm">plan</span><span class="sub">Writes the plan.</span></span>
-              <span class="mt"></span>
-            </button>
-            <button type="button" class="opt" class:sel={phase === 'execute'} onclick={() => pickMode('execute')}>
-              <span class="tick">{phase === 'execute' ? ICON.check_mark : ''}</span>
-              <span><span class="nm">execute</span><span class="sub">Follows the plan, then submits for review.</span></span>
-              <span class="mt"></span>
-            </button>
-            {#if needsPlan}<p class="note crit">This task has no plan yet: run a plan session first.</p>{/if}
-          {:else}
-            <button type="button" class="opt" class:sel={!structured && !coordinator} onclick={() => pickMode('session')}>
-              <span class="tick">{!structured && !coordinator ? ICON.check_mark : ''}</span>
-              <span><span class="nm">session</span><span class="sub">Start on it now. No task or plan.</span></span>
-              <span class="mt"></span>
-            </button>
-            <button type="button" class="opt" class:sel={structured} onclick={() => pickMode('plan')}>
-              <span class="tick">{structured ? ICON.check_mark : ''}</span>
-              <span><span class="nm">plan first</span><span class="sub">Creates a task, then plans it.</span></span>
-              <span class="mt"></span>
-            </button>
-            <button type="button" class="opt" class:sel={coordinator} onclick={() => pickMode('coordinator')}>
-              <span class="tick">{coordinator ? ICON.check_mark : ''}</span>
-              <span
-                ><span class="nm">coordinator</span><span class="sub"
-                  >Starts and directs sessions for you. No repository; a scratch folder with no network.</span
-                ></span
-              >
-              <span class="mt"></span>
-            </button>
-          {/if}
+          <button type="button" class="opt" class:sel={!structured && !coordinator} onclick={() => pickMode('session')}>
+            <span class="tick">{!structured && !coordinator ? ICON.check_mark : ''}</span>
+            <span><span class="nm">session</span><span class="sub">Start on it now. No plan.</span></span>
+            <span class="mt"></span>
+          </button>
+          <button type="button" class="opt" class:sel={structured} onclick={() => pickMode('plan')}>
+            <span class="tick">{structured ? ICON.check_mark : ''}</span>
+            <span><span class="nm">plan first</span><span class="sub">Writes a plan for you to read before any code.</span></span>
+            <span class="mt"></span>
+          </button>
+          <button type="button" class="opt" class:sel={coordinator} onclick={() => pickMode('coordinator')}>
+            <span class="tick">{coordinator ? ICON.check_mark : ''}</span>
+            <span
+              ><span class="nm">coordinator</span><span class="sub"
+                >Starts and directs sessions for you. No repository; a scratch folder with no network.</span
+              ></span
+            >
+            <span class="mt"></span>
+          </button>
         {:else if openKey === 'repo'}
           {#if selectedNode}
             <RepoPicker
@@ -1205,8 +1130,7 @@
 
   {#if error}
     <Banner tone="crit" role="alert" class="cerr"
-      >could not start <b>· {error}</b>
-      {#if savedItem}<i>What you typed is saved as a task · <a href="/tasks/{savedItem}">open it</a></i>{/if}</Banner
+      >could not start <b>· {error}</b></Banner
     >
   {/if}
 </form>
@@ -1278,29 +1202,6 @@
   }
   .cta::placeholder {
     color: var(--dim);
-  }
-  .on-item {
-    display: flex;
-    gap: 10px;
-    align-items: baseline;
-    padding: 14px 16px 8px;
-    min-width: 0;
-  }
-  .on-item .lbl {
-    font: 500 12px var(--sans);
-    color: var(--dim);
-  }
-  .on-item .ttl {
-    font: 15px var(--sans);
-    color: var(--ink);
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .on-item a {
-    font: 12.5px var(--sans);
   }
   .bar {
     display: flex;
@@ -1748,8 +1649,7 @@
       min-height: 44px;
       display: inline-flex;
     }
-    .cta,
-    .on-item {
+    .cta {
       grid-column: 1;
       min-height: 56px;
       padding: 12px 8px 4px 14px;

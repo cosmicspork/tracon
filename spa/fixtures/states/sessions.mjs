@@ -386,7 +386,7 @@ const perm = (sid, o = {}) => ({
   state: 'new',
   created_ms: -95000,
   expires_ms: 805000,
-  intent: { channel: 'personal', phase: 'execute', branch: 'feat/rate-limits', work_item_id: 'wi-2', work_item_title: 'Per-channel rate limits in the gateway', session_state: 'waiting_on_you' },
+  intent: { channel: 'personal', phase: 'execute', branch: 'feat/rate-limits', session_state: 'waiting_on_you' },
   ...o,
 })
 
@@ -906,7 +906,7 @@ export default [
           -120000,
         ),
       ],
-      queue: { ...NO_QUEUE, waiting: [perm(COORD_KIDS[1].id, { intent: { channel: 'personal', phase: 'execute', branch: COORD_KIDS[1].branch, work_item_id: null, work_item_title: null, session_state: 'waiting_on_you' } })] },
+      queue: { ...NO_QUEUE, waiting: [perm(COORD_KIDS[1].id, { intent: { channel: 'personal', phase: 'execute', branch: COORD_KIDS[1].branch, session_state: 'waiting_on_you' } })] },
       api: {
         [`GET /api/sessions/${COORD.id}/started`]: { sessions_budget_tokens: 2000000, sessions: COORD_KIDS },
       },
@@ -1172,7 +1172,7 @@ export default [
     area: 'sessions',
     route: `/sessions/${S.idle.id}`,
     title: 'Live, its request merged',
-    note: 'The header still holds Stop and adds nothing; the links row names the task, plan, session, the published review with "PR #418 merged", and the branch.',
+    note: 'The header still holds Stop and adds nothing; the links row names the plan, session, the published review with "PR #418 merged", and the branch.',
     since: 'fix/session-close-task',
     api: page(S.idle, {
       events: exact([
@@ -1186,7 +1186,6 @@ export default [
           reviews: [{ id: 'rev-7', session_id: S.idle.id, title: 'Per-channel rate limits in the gateway', state: 'published', publish_result: 'https://github.com/cosmic-example/orbit/pull/418', forge_state: 'merged', created_ms: -1000000 }],
           shown: [],
         },
-        next: { kind: 'close', text: 'PR #418 merged · close the task', session_id: S.idle.id },
         follow: { url: 'https://github.com/cosmic-example/orbit/pull/418', label: 'PR #418', state: 'merged', failed: [], new_comments: 0, changes_requested: false },
         actions: { continue_from: null, abandon: true, close: true },
       }),

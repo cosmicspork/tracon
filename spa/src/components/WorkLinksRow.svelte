@@ -1,7 +1,6 @@
 <script lang="ts">
-  // One row of everything a session or a task is linked to: Task · Plan ·
-  // Sessions · Review · pull or merge request · Branch, the page it is on not
-  // linked to itself. Read from the node's links route, recorded state only.
+  // One row of everything a session is linked to: Plan · Sessions · Review ·
+  // pull or merge request · Branch, the page it is on not linked to itself. Read from the node's links route, recorded state only.
   // `links` is bound so the page can choose its actions from the same read.
   import { api } from '../lib/api'
   import { ICON } from '../lib/icons'
@@ -10,12 +9,10 @@
   import Name from './Name.svelte'
 
   let {
-    itemId = null,
     sessionId = null,
     stamp = '',
     links = $bindable(null),
   }: {
-    itemId?: string | null
     sessionId?: string | null
     /** Read the links again when this changes: the session's state, say. */
     stamp?: string
@@ -26,25 +23,23 @@
 
   async function load() {
     try {
-      links = itemId ? await api.workLinks(itemId) : sessionId ? await api.sessionLinks(sessionId) : null
+      links = sessionId ? await api.sessionLinks(sessionId) : null
       error = null
     } catch (e) {
       error = e instanceof Error ? e.message : String(e)
     }
   }
   $effect(() => {
-    void itemId
     void sessionId
     void stamp
     void load()
   })
-  const groups = $derived(links ? workLinks(links, { itemId, sessionId }) : [])
+  const groups = $derived(links ? workLinks(links, { sessionId }) : [])
 
   /** A link chip's glyph: what it leads to. */
   function linkIcon(group: string | null, l: { text: string; external?: boolean }): string {
     if (group === 'Sessions') return ICON.execute
     if (group === 'Branch') return ICON.branch
-    if (l.text === 'Task') return ICON.plan_update
     if (l.text === 'Plan') return ICON.read
     if (l.text === 'Review') return ICON.pull_request
     if (l.external) return ICON.merged
@@ -91,7 +86,7 @@
     /* A solid chip keeps to one line; a branch longer than the screen wraps. */
     white-space: normal;
   }
-  /* :global so a Name's own link (a task, a session) reads as its siblings do. */
+  /* :global so a Name's own link (a session) reads as its siblings do. */
   .links .chip :global(a) {
     color: var(--ink);
     text-decoration: none;

@@ -7,12 +7,11 @@
 use rusqlite::{params, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tracon_sync::work::{Readiness, WorkItem};
 use tracon_sync::{Applied, Change, ChangeOp};
 
 use super::vectors::Neighbour;
 
-use super::{now_ms, Result, SessionRow, Store, StoreError, SESSION_SELECT};
+use super::{now_ms, Result, Store, StoreError};
 
 /// Kinds a memory can be. Directives are human-authored and always injected.
 pub const KIND_DIRECTIVE: &str = "directive";
@@ -107,64 +106,6 @@ pub struct ProjectRow {
     pub name: String,
     pub remote_url: Option<String>,
     pub created_ms: i64,
-}
-
-/// A ledger item as the interface reads it: the row, its derived readiness,
-/// and the open session holding it, if any.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct WorkView {
-    #[serde(flatten)]
-    pub item: WorkItem,
-    pub readiness: Readiness,
-    pub session_id: Option<String>,
-    /// A plan was written for it (`crate::plans::of_item`).
-    #[serde(default)]
-    pub planned: bool,
-}
-
-pub fn work_from_row(r: &Row) -> rusqlite::Result<WorkItem> {
-    let deps: String = r.get("deps_json")?;
-    Ok(WorkItem {
-        id: r.get("id")?,
-        channel: r.get("channel")?,
-        project_id: r.get("project_id")?,
-        title: r.get("title")?,
-        body: r.get("body")?,
-        state: r.get("state")?,
-        priority: r.get("priority")?,
-        deps: serde_json::from_str(&deps).unwrap_or_default(),
-        discovered_from: r.get("discovered_from")?,
-        discovered_by_session: r.get("discovered_by_session")?,
-        discovered_by_lane: r.get("discovered_by_lane")?,
-        origin_plugin: r.get("origin_plugin")?,
-        origin_ref: r.get("origin_ref")?,
-        phase_plan_slug: r.get("phase_plan_slug")?,
-        closed_by_session: r.get("closed_by_session")?,
-        change_url: r.get("change_url")?,
-        change_candidate: r.get("change_candidate")?,
-        change_state: r.get("change_state")?,
-        created_ms: r.get("created_ms")?,
-        updated_ms: r.get("updated_ms")?,
-    })
-}
-
-/// The columns the sync layer replicates for a work item.
-pub fn work_change_row(w: &WorkItem) -> Value {
-    json!({
-        "channel": w.channel, "project_id": w.project_id, "title": w.title, "body": w.body,
-        "state": w.state, "priority": w.priority, "deps_json": serde_json::to_string(&w.deps).unwrap_or_else(|_| "[]".into()),
-        "discovered_from": w.discovered_from, "discovered_by_session": w.discovered_by_session,
-        "discovered_by_lane": w.discovered_by_lane,
-        "origin_plugin": w.origin_plugin, "origin_ref": w.origin_ref,
-        "phase_plan_slug": w.phase_plan_slug,
-        "closed_by_session": w.closed_by_session,
-        // Not read since #1585; written as `merge` so an older peer closes
-        // the item at merge too.
-        "acceptance": "merge",
-        "change_url": w.change_url, "change_candidate": w.change_candidate,
-        "change_state": w.change_state,
-        "created_ms": w.created_ms, "updated_ms": w.updated_ms,
-    })
 }
 
 /// One recalled memory.
@@ -365,183 +306,6 @@ impl Store {
         Ok(rows)
     }
 
-    // ---- work ledger ----
-
-    pub fn work_get(&self, id: &str) -> Result<Option<WorkItem>> {
-        let conn = self.conn.lock().unwrap();
-        conn.query_row(
-            "SELECT * FROM work_item WHERE id = ?1 AND deleted = 0",
-            [id],
-            work_from_row,
-        )
-        .optional()
-        .map_err(Into::into)
-    }
-
-    /// The current item with its original synchronization stamp. Only return
-    /// this node's own write: a forwarded Create cannot impersonate another site.
-    pub fn work_item_change(&self, site: &str, channel: &str, id: &str) -> Result<Option<Change>> {
-        let conn = self.conn();
-        conn.query_row(
-            "SELECT * FROM work_item WHERE id=?1 AND channel=?2 AND site=?3 AND deleted=0",
-            params![id, channel, site],
-            |row| {
-                let item = work_from_row(row)?;
-                Ok(Change {
-                    table: "work_item".into(),
-                    op: ChangeOp::Upsert,
-                    id: item.id.clone(),
-                    site: site.to_string(),
-                    site_seq: row.get("site_seq")?,
-                    hlc_ms: row.get("hlc_ms")?,
-                    hlc_ctr: row.get::<_, i64>("hlc_ctr")? as u32,
-                    row: work_change_row(&item),
-                })
-            },
-        )
-        .optional()
-        .map_err(Into::into)
-    }
-
-    /// Every open item, on any channel, whose change has merged: what an
-    /// older release left waiting on the operator's acceptance.
-    pub fn work_open_merged(&self) -> Result<Vec<WorkItem>> {
-        let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare(
-            "SELECT * FROM work_item WHERE deleted = 0 AND state = 'open'
-               AND change_state = 'merged'",
-        )?;
-        let rows = stmt
-            .query_map([], work_from_row)?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        Ok(rows)
-    }
-
-    /// Every item of every channel this node holds, closed ones included and
-    /// deleted ones not, oldest first: what `tracon work export` prints.
-    /// Each has its project whole and its dependencies by id, so it reads on
-    /// its own where the ledger is not.
-    pub fn work_export(&self) -> Result<Vec<Value>> {
-        let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare(
-            "SELECT w.*, p.name AS project_name, p.remote_url AS project_remote,
-                    (SELECT s.id FROM session s
-                      WHERE s.work_item_id = w.id AND s.phase != 'review'
-                        AND s.state NOT IN ('closed', 'killed_budget', 'failed')
-                      ORDER BY s.created_ms LIMIT 1) AS holder
-               FROM work_item w LEFT JOIN project p ON p.id = w.project_id
-              WHERE w.deleted = 0 ORDER BY w.created_ms, w.id",
-        )?;
-        let rows = stmt
-            .query_map([], |r| {
-                let w = work_from_row(r)?;
-                let name: Option<String> = r.get("project_name")?;
-                let remote: Option<String> = r.get("project_remote")?;
-                let holder: Option<String> = r.get("holder")?;
-                Ok(json!({
-                    "id": w.id,
-                    "channel": w.channel,
-                    "title": w.title,
-                    "body": w.body,
-                    "state": w.state,
-                    "priority": w.priority,
-                    "project": w.project_id.map(|id| json!({
-                        "id": id, "name": name, "repo_remote": remote,
-                    })),
-                    "deps": w.deps,
-                    "holder": holder,
-                    "change": w.change_url.map(|url| json!({
-                        "url": url, "state": w.change_state,
-                    })),
-                    "created_ms": w.created_ms,
-                    "updated_ms": w.updated_ms,
-                }))
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        Ok(rows)
-    }
-
-    /// Every live item on a channel (optionally one project), unordered.
-    pub fn work_list(&self, channel: &str, project_id: Option<&str>) -> Result<Vec<WorkItem>> {
-        let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare(
-            "SELECT * FROM work_item WHERE channel = ?1 AND deleted = 0
-               AND (?2 IS NULL OR project_id = ?2)",
-        )?;
-        let rows = stmt
-            .query_map(params![channel, project_id], work_from_row)?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        Ok(rows)
-    }
-
-    /// The ledger as the interface shows it: readiness derived by the sync
-    /// crate's order, and the session holding each item. Readiness is
-    /// computed over the whole channel so cross-project deps count.
-    pub fn work_status(&self, channel: &str, project_id: Option<&str>) -> Result<Vec<WorkView>> {
-        let all = self.work_list(channel, None)?;
-        let holders = self.work_holders(channel)?;
-        let planned = self.planned_items(channel)?;
-        Ok(tracon_sync::work::status(&all)
-            .into_iter()
-            .filter(|(i, _)| project_id.is_none_or(|p| i.project_id.as_deref() == Some(p)))
-            .map(|(item, readiness)| {
-                let session_id = holders.get(&item.id).cloned();
-                WorkView {
-                    planned: planned.contains(&item.id),
-                    item,
-                    readiness,
-                    session_id,
-                }
-            })
-            .collect())
-    }
-
-    /// Ready items only, in order, minus those a session already holds.
-    pub fn work_ready(&self, channel: &str, project_id: Option<&str>) -> Result<Vec<WorkView>> {
-        Ok(self
-            .work_status(channel, project_id)?
-            .into_iter()
-            .filter(|v| v.readiness == Readiness::Ready && v.session_id.is_none())
-            .collect())
-    }
-
-    /// Item id → the non-terminal session holding it, on any node. A review
-    /// session carries the item it reviews against but does not hold it.
-    fn work_holders(&self, channel: &str) -> Result<std::collections::HashMap<String, String>> {
-        let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare(
-            "SELECT work_item_id, id FROM session
-             WHERE channel = ?1 AND work_item_id IS NOT NULL AND phase != 'review'
-               AND state NOT IN ('closed', 'killed_budget', 'failed')
-             ORDER BY created_ms",
-        )?;
-        let rows = stmt.query_map([channel], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-        })?;
-        let mut out = std::collections::HashMap::new();
-        for row in rows {
-            let (item, session) = row?;
-            out.entry(item).or_insert(session);
-        }
-        Ok(out)
-    }
-
-    /// The non-terminal session holding an item, if any.
-    pub fn session_holding(&self, work_item_id: &str) -> Result<Option<SessionRow>> {
-        let conn = self.conn.lock().unwrap();
-        conn.query_row(
-            &format!(
-                "{SESSION_SELECT} WHERE work_item_id = ?1 AND phase != 'review'
-                   AND state NOT IN ('closed', 'killed_budget', 'failed')
-                 ORDER BY created_ms LIMIT 1"
-            ),
-            [work_item_id],
-            SessionRow::from_row,
-        )
-        .optional()
-        .map_err(Into::into)
-    }
-
     // ---- sync plumbing ----
 
     /// Stamp, apply, and log a local write. The caller publishes the change.
@@ -556,16 +320,8 @@ impl Store {
         row: Value,
     ) -> Result<Change> {
         let mut conn = self.conn.lock().unwrap();
-        let was_live = (table == "work_item")
-            .then(|| super::plugin_events::work_live(&conn, id))
-            .transpose()?;
-        let change =
-            tracon_sync::write_change(&mut conn, site, channel, table, op, id, row, now_ms())
-                .map_err(sync_err)?;
-        if let Some(was) = was_live {
-            super::plugin_events::record_work(&conn, id, was)?;
-        }
-        Ok(change)
+        tracon_sync::write_change(&mut conn, site, channel, table, op, id, row, now_ms())
+            .map_err(sync_err)
     }
 
     pub fn apply_changes(
@@ -575,27 +331,7 @@ impl Store {
         changes: &[Change],
     ) -> Result<Vec<Applied>> {
         let mut conn = self.conn.lock().unwrap();
-        let was_live = changes
-            .iter()
-            .map(|c| {
-                (c.table == "work_item")
-                    .then(|| super::plugin_events::work_live(&conn, &c.id))
-                    .transpose()
-            })
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        let results = tracon_sync::apply_changes(&mut conn, sender, channel, changes, now_ms())
-            .map_err(sync_err)?;
-        // A plugin following the items it created hears of a peer's change
-        // as of a local one.
-        let mut stored = std::collections::HashSet::new();
-        for ((change, result), was) in changes.iter().zip(&results).zip(was_live) {
-            if let (Some(was), Applied::Stored) = (was, result) {
-                let was = was || stored.contains(change.id.as_str());
-                super::plugin_events::record_work(&conn, &change.id, was)?;
-                stored.insert(change.id.as_str());
-            }
-        }
-        Ok(results)
+        tracon_sync::apply_changes(&mut conn, sender, channel, changes, now_ms()).map_err(sync_err)
     }
 
     pub fn changes_of_site_after(

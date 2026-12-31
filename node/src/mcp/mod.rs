@@ -39,7 +39,6 @@ pub mod stash;
 pub mod stdio;
 pub mod upstream;
 pub mod wait;
-pub mod work;
 
 use std::sync::Arc;
 
@@ -677,12 +676,7 @@ impl Audience {
                     "{name} is not offered in {article} {} session",
                     phase.as_str()
                 );
-                if name == work::WORK_CLOSE {
-                    format!(
-                        "{refusal}: the operator closes the item a session holds, or its \
-                         change's merge does; until then it stays open for CI and review"
-                    )
-                } else if name == review::VERDICT {
+                if name == review::VERDICT {
                     format!(
                         "{refusal}: only a review session gives a verdict; an execute session \
                          calls {}",
@@ -697,12 +691,12 @@ impl Audience {
                 review::SUBMIT
             ),
             Self::External => format!(
-                "{name} is not offered to a harness you run yourself: it works on the item a \
-                 session holds, and yours holds none"
+                "{name} is not offered to a harness you run yourself: it works in a session's \
+                 workspace, and yours has none"
             ),
             Self::Remote => format!(
                 "{name} is not offered to a remote agent: an agent off the node's host reads \
-                 and writes the channel's issues, work items, memories and plugins, and \
+                 and writes the channel's issues, memories and plugins, and \
                  the MCP servers whose [[mcp_server]] entry says remote = true; nothing that \
                  manages the node, its sessions, reviews or checks"
             ),
@@ -712,9 +706,7 @@ impl Audience {
 
 impl Tools {
     /// The tools a plan session gets: what it needs to read, ask and write its
-    /// plan, to show the operator what it proposes, and to record work it
-    /// finds. Nothing that closes the item,
-    /// submits, sets anything up or writes to a forge or tracker; the reading
+    /// plan, and to show the operator what it proposes. Nothing that submits, sets anything up or writes to a forge or tracker; the reading
     /// forge and Jira tools are here, and the channel's credentials decide
     /// which of those it actually has.
     pub const PLAN_TOOLS: &'static [&'static str] = &[
@@ -732,10 +724,6 @@ impl Tools {
         // stopping them is for a coordinator or a harness the operator runs.
         sessions::STATUS,
         sessions::MESSAGE,
-        work::WORK_READY,
-        work::WORK_DISCOVER,
-        work::WORK_LIST,
-        work::WORK_SHOW,
         // A proposal of layouts or flows for the operator to choose from,
         // shown in tracon and nowhere else.
         show::SHOW,
@@ -759,13 +747,10 @@ impl Tools {
     ];
 
     /// What an execute session is not offered: everything else is its to use.
-    /// A verdict is a review session's account of someone else's change, and
-    /// closing the item is not the session's call: the item stays open
-    /// through CI and review until its change merges or the operator closes it.
+    /// A verdict is a review session's account of someone else's change.
     pub const NOT_EXECUTE: &'static [&'static str] = &[
         review::VERDICT,
         plan::WRITE,
-        work::WORK_CLOSE,
         // Starting and stopping sessions directs others' work, which an
         // ordinary session does not; it reads and writes to them only.
         sessions::START,
@@ -783,9 +768,6 @@ impl Tools {
     /// undone.
     pub const REVIEW_TOOLS: &'static [&'static str] = &[
         memory::RECALL,
-        // The item under review and its neighbours, read-only.
-        work::WORK_LIST,
-        work::WORK_SHOW,
         // Running the candidate: a browser in the session's sandbox, decided by
         // the policy bundle by name, and what it saw shown to the operator,
         // bound to the candidate.
@@ -819,12 +801,6 @@ impl Tools {
         memory::RECALL,
         memory::RETAIN,
         memory::AMEND,
-        work::WORK_READY,
-        work::WORK_DISCOVER,
-        work::WORK_LIST,
-        work::WORK_SHOW,
-        work::WORK_UPDATE,
-        work::WORK_DELETE,
         operator::ASK,
         operator::QUESTION_STATUS,
         operator::NOTIFY,
@@ -922,9 +898,8 @@ impl Tools {
     /// What an agent through a `[remote]` gateway is offered, besides the
     /// tools of the channel's plugins and of each `[[mcp_server]]` with
     /// `remote = true`: the channel's content, read and written as
-    /// the policy decides. Issues on the forge, memories, the channel's work items (read, filed and edited,
-    /// never closed or deleted), and how a call the policy asked about came
-    /// out.
+    /// the policy decides. Issues on the forge, memories, and how a call the
+    /// policy asked about came out.
     /// Nothing that touches the node's host (a worktree, a check run, a
     /// provider's CLI), starts or directs work on the node (sessions,
     /// reviews, setup), or reads the forge's CI.
@@ -939,11 +914,6 @@ impl Tools {
         issues::ISSUE_CLOSE,
         issues::ISSUE_REOPEN,
         issues::ISSUE_COMMENT,
-        work::WORK_LIST,
-        work::WORK_SHOW,
-        work::WORK_READY,
-        work::WORK_DISCOVER,
-        work::WORK_UPDATE,
         approvals::STATUS,
     ];
 
@@ -1062,7 +1032,6 @@ impl Tools {
             // Drafting and trying a repository's entry reach nothing this
             // session cannot; proposing one is always the operator's call.
             out.extend(setup::definitions());
-            out.extend(work::definitions());
             out.extend(approvals::definitions());
             // Only what the operator's catalogue holds, and only by name:
             // the policy bundle decides each service on its own.
@@ -2735,7 +2704,7 @@ impl Tools {
         let own = self.upstream_tool(name).is_none() && self.plugin_tool(name).is_none();
         let store = self.session.get().map(|access| access.store.clone());
         let named = match (&store, own) {
-            (Some(store), true) => names::resolve_args(store, &ctx.channel, name, args)?,
+            (Some(store), true) => names::resolve_args(store, &ctx.channel, args)?,
             _ => None,
         };
         let args = named.as_ref().unwrap_or(args);
@@ -2790,13 +2759,6 @@ impl Tools {
         let audience = self.audience(ctx);
         if !self.audience_offers(audience, name) {
             return Err(audience.refusal(name));
-        }
-        // Closing an item is the operator's, or its change's merge's: a
-        // remote agent is refused it before anything is asked.
-        if ctx.is_remote() && name == work::WORK_UPDATE && args["state"] == "closed" {
-            return Err(
-                "a remote agent does not close work items; the operator closes them".into(),
-            );
         }
         // A directive, another channel's memory, or one no longer live is
         // refused before it is held, as a correction's target is.
@@ -3568,19 +3530,6 @@ impl Tools {
                     .ok_or("repository setup is not available on this node")?;
                 setup::start_allowed(access, ctx, args)
             }
-            work::WORK_READY
-            | work::WORK_DISCOVER
-            | work::WORK_CLOSE
-            | work::WORK_LIST
-            | work::WORK_SHOW
-            | work::WORK_UPDATE
-            | work::WORK_DELETE => {
-                let access = self
-                    .session
-                    .get()
-                    .ok_or_else(|| "node not ready".to_string())?;
-                work::call(&self.cfg, access, ctx, name, args).await
-            }
             github::PR_STATUS
             | github::PR_COMMENT
             | github::ISSUE_COMMENT
@@ -4141,7 +4090,6 @@ impl Tools {
     /// or a `ready` that is not true or false.
     fn refusal_before_asking(&self, ctx: &CallContext, name: &str, args: &Value) -> Option<String> {
         match name {
-            work::WORK_UPDATE => work::refusal_before_asking(self.session.get()?, ctx, args),
             github::RUN_DISPATCH => github::dispatch_refusal(&self.cfg.live().github, args),
             // A variable or input naming production is never run, so the
             // operator is not asked about it.
@@ -5136,9 +5084,6 @@ impl Tools {
                 .manager
                 .channel_usable(&ctx.channel)
                 .map_err(|e| e.to_string())?;
-            if plugin_host::is_node_method_tool(name) {
-                return plugin_host::run_held(self, access, ctx, plugin, name, args).await;
-            }
             return self.dispatch(ctx, name, args, Some(approval)).await;
         }
         let decision = self.decide(ctx, name, args);
@@ -6309,42 +6254,6 @@ fn prose_title(name: &str, args: &Value) -> Option<String> {
         memory::RETAIN => with(format!("{name} {}", id("kind")), first_line("body")),
         // A memory has no name; the page shows which one beside the change.
         memory::AMEND => with(name.to_string(), first_line("reason")),
-        work::WORK_UPDATE => {
-            let fields: Vec<String> = [
-                "title", "body", "priority", "deps", "project", "worktree", "state",
-            ]
-            .into_iter()
-            .filter(|f| args.get(*f).is_some_and(|v| !v.is_null()))
-            .map(|f| match (f, text(f)) {
-                ("state" | "priority", Some(v)) => format!("{f} {v}"),
-                _ => f.to_string(),
-            })
-            .collect();
-            let head = format!(
-                "{name} {} ({})",
-                crate::names::handle(crate::names::kind::TASK, &id("id")),
-                fields.join(", ")
-            );
-            with(head, first_line("title"))
-        }
-        work::WORK_DELETE | work::WORK_SHOW => match text("id") {
-            Some(item) => format!(
-                "{name} {}",
-                crate::names::handle(crate::names::kind::TASK, item)
-            ),
-            None => name.to_string(),
-        },
-        work::WORK_LIST => {
-            let narrowed: Vec<String> = ["project", "worktree", "state", "query"]
-                .into_iter()
-                .filter_map(|f| text(f).map(|v| format!("{f} {v}")))
-                .collect();
-            if narrowed.is_empty() {
-                name.to_string()
-            } else {
-                format!("{name} ({})", narrowed.join(", "))
-            }
-        }
         review::SUBMIT_REPORT => with(name.to_string(), text("title")),
         // The whole sha: two heads that share a prefix read alike (#1049).
         github::PR_MERGE => format!(
@@ -6609,35 +6518,10 @@ mod tests {
             "retain fact: The importer retries twice."
         );
         let id = "0b0e29c44da42ee5fef94df7b1b9eff70b0e29c44da42ee5fef94df7b1b9eff7";
-        let task = crate::names::task(id);
-        assert_eq!(
-            summarize(
-                work::WORK_UPDATE,
-                &json!({ "id": id, "priority": "Urgent", "body": "x", "title": "Lists past 100" })
-            ),
-            format!("work_update {task} (title, body, priority Urgent): Lists past 100")
-        );
-        assert_eq!(
-            summarize(work::WORK_DELETE, &json!({ "id": id })),
-            format!("work_delete {task}")
-        );
-        // A prefix the agent shortened an id to names nothing: it reads as given.
-        assert_eq!(
-            summarize(work::WORK_SHOW, &json!({ "id": "0b0e29c4" })),
-            "work_show 0b0e29c4"
-        );
         assert_eq!(
             summarize(memory::AMEND, &json!({ "id": id, "reason": "Out of date" })),
             "memory_amend: Out of date"
         );
-        assert_eq!(
-            summarize(
-                work::WORK_LIST,
-                &json!({ "project": "tracon", "state": "all" })
-            ),
-            "work_list (project tracon, state all)"
-        );
-        assert_eq!(summarize(work::WORK_SHOW, &json!({})), "work_show");
         let query = json!({ "profile": "qa", "sql": "select 1" });
         assert!(
             summarize("sql-review__query", &query).starts_with("sql-review__query profile=qa {")

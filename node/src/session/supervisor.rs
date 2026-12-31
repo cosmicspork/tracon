@@ -167,7 +167,7 @@ pub enum Command {
         ack: oneshot::Sender<bool>,
     },
     /// End the session once the running turn finishes (now, if none is):
-    /// the work item closed, or the phase's artifact landed. A phase that is
+    /// its change merged, or the phase's artifact landed. A phase that is
     /// done still waits for what the session asked the operator.
     EndAfterTurn(EndReason),
     /// Something this session waits on may have been decided: look now

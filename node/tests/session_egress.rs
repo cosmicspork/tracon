@@ -136,7 +136,6 @@ fn spec(repo: &str, model: &str) -> NewSession {
         repo_path: repo.into(),
         branch: None,
         base: None,
-        work_item_id: None,
         model: model.into(),
         budget_tokens: None,
         initial_prompt: None,

@@ -32,13 +32,8 @@ export const SETTINGS_ALIASES: Record<string, string> = {
 export function redirect(path: string, search = '', hash = ''): string | null {
   // Usage was Metrics before it had a rail entry of its own.
   if (path === '/metrics') return `/usage${search}${hash}`
-  // Work was a group of tabs; its first tab, the task list, is Tasks now.
-  if (path === '/work') return `/tasks${search}${hash}`
-  const item = path.match(/^\/work\/([^/]+)$/)
-  if (item) return `/tasks/${item[1]}${search}${hash}`
-  // Evidence repeated what a task and its review already link: its cards
-  // were the task and the review again. What it captured is on the review.
-  if (path === '/evidence') return `/tasks`
+  // Tasks (Work and Evidence before them) left the node for Workboard.
+  if (/^\/(tasks|work)(\/|$)/.test(path) || path === '/evidence') return '/'
   // Nodes left the rail: its facts sit in Settings › Everywhere beside the members.
   if (path === '/nodes') return `/settings${search}#everywhere`
   // Shown work opened full size from under Documents, before those left the node.
@@ -91,14 +86,13 @@ export function settingsCard(hash: string): string | null {
  */
 export type Screen =
   | { name: 'shown-preview'; channel: string; slug: string }
-  | { name: 'review' | 'approval' | 'issue-draft' | 'promotion' | 'session' | 'task' | 'plugin'; id: string }
+  | { name: 'review' | 'approval' | 'issue-draft' | 'promotion' | 'session' | 'plugin'; id: string }
   | {
       name:
         | 'sessions'
         | 'reviews'
         | 'enroll'
         | 'usage'
-        | 'tasks'
         | 'more'
         | 'memories'
         | 'schedules'
@@ -119,8 +113,6 @@ export const SCREENS = Object.keys({
   reviews: 1,
   enroll: 1,
   usage: 1,
-  task: 1,
-  tasks: 1,
   more: 1,
   memories: 1,
   schedules: 1,
@@ -148,9 +140,6 @@ export function screenFor(path: string): Screen {
   if (path === '/reviews') return { name: 'reviews' }
   if (path === '/nodes/enroll') return { name: 'enroll' }
   if (path === '/usage') return { name: 'usage' }
-  const task = path.match(/^\/tasks\/([^/]+)/)
-  if (task) return { name: 'task', id: task[1] }
-  if (path === '/tasks') return { name: 'tasks' }
   if (path === '/more') return { name: 'more' }
   if (path.startsWith('/memories')) return { name: 'memories' }
   if (path === '/schedules') return { name: 'schedules' }
@@ -166,12 +155,11 @@ const NAMED_SCREENS = [
   ['sessions', 'session'],
   ['reviews', 'review'],
   ['approvals', 'approval'],
-  ['tasks', 'task'],
 ] as const
 
 /** A record address that carries a name (or a prefix) to resolve, rather than an id. */
 export interface NameLookup {
-  kind: 'session' | 'review' | 'approval' | 'task'
+  kind: 'session' | 'review' | 'approval'
   /** What was typed, decoded. */
   q: string
   /** The address with `{id}` where the name was, for the redirect. */
@@ -179,8 +167,7 @@ export interface NameLookup {
 }
 
 /**
- * The lookup an address needs, or null when it names its record by id (a
- * UUID, or 64 hex characters for a task) or is no record's address.
+ * The lookup an address needs, or null when it names its record by id or is no record's address.
  * `/sessions/session-loving-bubble-21` resolves, then the router replaces it
  * with the session's id address.
  */
@@ -233,26 +220,6 @@ function validDate(s: string | null): string | null {
 export function localDate(ms: number): string {
   const d = new Date(ms)
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-}
-
-/** What the Tasks page shows: a project tab (`all`, `none` or an id) and a search. */
-export interface TasksView {
-  project: string
-  q: string
-}
-
-export function tasksView(search: string): TasksView {
-  const q = new URLSearchParams(search)
-  return { project: q.get('project')?.trim() || 'all', q: q.get('q') ?? '' }
-}
-
-/** The query for `view`, leaving out what is already the default. */
-export function tasksSearch(view: TasksView): string {
-  const q = new URLSearchParams()
-  if (view.project !== 'all') q.set('project', view.project)
-  if (view.q.trim()) q.set('q', view.q)
-  const s = q.toString()
-  return s ? `?${s}` : ''
 }
 
 export function usageView(search: string): UsageView {

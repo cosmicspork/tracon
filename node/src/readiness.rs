@@ -192,7 +192,6 @@ pub async fn readiness(
     node_id: &str,
     channel: &str,
     repo: &str,
-    work_item: Option<&str>,
 ) -> Readiness {
     let cfg = manager.cfg();
     let store = manager.store();
@@ -209,7 +208,6 @@ pub async fn readiness(
     let spec: Option<crate::session::NewSession> = serde_json::from_value(serde_json::json!({
         "channel": channel,
         "repo_path": repo,
-        "work_item_id": work_item,
     }))
     .ok();
     let mut launch_refused = spec

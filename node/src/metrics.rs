@@ -608,7 +608,7 @@ pub fn provenance(store: &Store, sha: &str) -> Result<Option<Value>, crate::stor
     let item = session
         .as_ref()
         .and_then(|s| s.work_item_id.as_deref())
-        .and_then(|id| store.work_get(id).ok().flatten());
+        .and_then(|id| store.stored_task(id).ok().flatten());
     let events = match review.session_id.as_deref() {
         Some(id) => store.events_after(id, 0, 5000)?,
         None => Vec::new(),
@@ -657,7 +657,7 @@ pub fn provenance(store: &Store, sha: &str) -> Result<Option<Value>, crate::stor
             "edited": review.edited_title.is_some() || review.edited_body.is_some(),
             "verdict_reason": review.verdict_reason,
         },
-        "work_item": item.map(|i| json!({ "id": i.id, "title": i.title, "state": i.state, "plan": i.phase_plan_slug })),
+        "work_item": item.map(|i| json!({ "id": i.id, "title": i.title, "state": i.state, "plan": i.plan_slug })),
         "implementing_session": session.as_ref().map(session_view),
         "review_session": review_session.as_ref().map(session_view),
         "ai_verdict": ai_verdict,

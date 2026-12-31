@@ -238,14 +238,7 @@ async fn a_remote_agent_is_offered_content_and_refused_the_rest_by_name() {
     state::isolate();
     let h = harness_with(config()).await;
     let tools = listed(&h, "ana").await;
-    for offered in [
-        "recall",
-        "retain",
-        "work_list",
-        "work_discover",
-        "work_update",
-        "approval_status",
-    ] {
+    for offered in ["recall", "retain", "approval_status"] {
         assert!(tools.iter().any(|t| t == offered), "{offered}: {tools:?}");
     }
     for refused in [
@@ -255,7 +248,6 @@ async fn a_remote_agent_is_offered_content_and_refused_the_rest_by_name() {
         "session_start",
         "session_status",
         "provider_cli_run",
-        "work_close",
         "web_fetch",
         "show_work",
         "ask_operator",
@@ -263,7 +255,7 @@ async fn a_remote_agent_is_offered_content_and_refused_the_rest_by_name() {
     ] {
         assert!(!tools.iter().any(|t| t == refused), "{refused}: {tools:?}");
     }
-    for refused in ["submit_review", "session_start", "check_run", "work_close"] {
+    for refused in ["submit_review", "session_start", "check_run"] {
         let (_, v) = mcp_as(&h, "ana", CHANNEL, tool_call(refused, json!({}))).await;
         let (err, out) = outcome(&v);
         assert!(err, "{refused}: {out}");
@@ -417,39 +409,6 @@ async fn a_harness_of_the_operators_cannot_label_itself_a_remote_agent() {
 }
 
 #[tokio::test]
-async fn a_remote_agents_items_are_marked_as_its_and_it_closes_none() {
-    state::isolate();
-    let h = harness_with(config()).await;
-    let (_, v) = mcp_as(
-        &h,
-        "ana",
-        CHANNEL,
-        tool_call("work_discover", json!({ "title": "port the tracker" })),
-    )
-    .await;
-    let (err, out) = outcome(&v);
-    assert!(!err, "{out}");
-    let id = out["id"].as_str().unwrap().to_string();
-    let item = h.store.work_get(&id).unwrap().unwrap();
-    assert_eq!(
-        item.discovered_by_lane.as_deref(),
-        Some("remote:homelab/ana")
-    );
-    assert_eq!(item.project_id, None);
-
-    let (_, v) = mcp_as(
-        &h,
-        "ana",
-        CHANNEL,
-        tool_call("work_update", json!({ "id": id, "state": "closed" })),
-    )
-    .await;
-    let (err, out) = outcome(&v);
-    assert!(err, "{out}");
-    assert_eq!(h.store.work_get(&id).unwrap().unwrap().state, "open");
-}
-
-#[tokio::test]
 async fn a_remote_agents_memories_are_the_channels() {
     state::isolate();
     let h = harness_with(config()).await;
@@ -483,7 +442,7 @@ async fn a_remote_agents_memories_are_the_channels() {
 async fn stopping_remote_agents_leaves_external_harnesses_and_the_reverse() {
     state::isolate();
     let h = harness_with(config()).await;
-    let ping_call = || tool_call("work_list", json!({}));
+    let ping_call = || tool_call("recall", json!({ "query": "x" }));
 
     let (status, _) = call(
         &h.operator,

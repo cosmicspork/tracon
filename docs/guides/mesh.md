@@ -189,27 +189,27 @@ to another node of the channel, or forks it here.
   otherwise in pieces. The outbox is durable, so a delivery cut off by a restart
   carries on, and a receiver missing pieces is sent just those again. The receiver
   recreates the branch with its commits on its own clone of the origin, in a fresh
-  runtime-owned workspace (never a bind mount). Its new session takes over the work
-  item, project and what was left of its budget (a spent source needs a budget named
+  runtime-owned workspace (never a bind mount). Its new session takes over the
+  project and what was left of its budget (a spent source needs a budget named
   on import), keeps what started the source, links back to the source, and opens with
   your note and the source's last state. Once the receiver confirms the import, the source closes,
   naming the session that carries the work on. Only the destination may confirm, and
   a repeated confirmation changes nothing.
 - **Fork:** a new session from this one's branch and context, here or on another
-  node, while this one keeps running with its own task, reviews and branch. The fork
+  node, while this one keeps running with its own reviews and branch. The fork
   gets its own branch (this one's with `-fork` unless you rename it), workspace,
   budget and model, and opens knowing it is a fork at the source's head commit, with
   your note. Only committed work goes with it. Each session names the other. A fork
   is made where the session runs; an external session and a review session cannot be
   forked. From the command line: `tracon session fork <id> [--to <node>] [--branch]
-  [--note] [--model] [--budget] [--task | --new-task] [--send-transcript]`.
+  [--note] [--model] [--budget] [--send-transcript]`.
 
 Either way the new session is handed what the source left, read-only, at
 `~/handoff/<source-id>/`, as a continuation on one node is, and its scratchpad is
 copied into the new one's. On one node that is everything. Across nodes the package
 (version 3) carries only what may leave a node: `brief.md` (prompts, messages,
 questions and answers, reviews, without tool output, at most 256 KiB), the scratchpad
-(at most 4 MiB and 1,000 files), the prompts and the work item, all with
+(at most 4 MiB and 1,000 files), and the prompts, all with
 secret-looking lines redacted, in at most 8 MiB. The source's whole log
 (`conversation.md`) and its harness's record (`transcript/`) stay on its node, and the
 new session is told so, unless you tick **Send the full transcript** (`send_transcript`
@@ -274,7 +274,7 @@ home is unreachable. The node's own machine still needs nothing.
 A node holds the channels it was handed: it stores their credentials, provider
 sign-ins, repository records, clones, memories and session workspaces, and
 runs their sessions. Every node in the mesh still shows what waits on you in every
-channel, held or not: each session's record (its task and state), its
+channel, held or not: each session's record (its title and state), its
 approval cards and questions, and its reviews and reports. You answer a card, decide a
 review or reply on it from any node, and the answer goes to the node that owns it.
 

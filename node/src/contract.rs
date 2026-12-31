@@ -234,11 +234,11 @@ pub const OMITTED_TABLES: &[(&str, &str)] = &[
     ("plugin", "installed plugin builds: programs, not records"),
     (
         "plugin_work_event",
-        "the feed plugins follow: derived from work items, its cursors node-local",
+        "the feed of tasks plugins followed: nothing writes or reads it now",
     ),
     (
         "plugin_work_event_pruned",
-        "the feed plugins follow: how far it was pruned",
+        "how far that feed was pruned: nothing writes or reads it now",
     ),
 ];
 

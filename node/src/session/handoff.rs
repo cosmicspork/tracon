@@ -43,7 +43,7 @@ pub const ROOT_PROMPT_CHARS: usize = 8_000;
 pub const LATER_PROMPT_CHARS: usize = 2_000;
 /// The most later prompts it quotes, the newest kept.
 pub const LATER_PROMPTS: usize = 12;
-/// The most of a work item's body it quotes.
+/// The most of a task's body it quotes.
 pub const ITEM_BODY_CHARS: usize = 2_000;
 /// The largest `brief.md`.
 pub const BRIEF_BYTES: usize = 256 * 1024;
@@ -153,7 +153,7 @@ fn capped(text: &str, max: usize) -> String {
     }
 }
 
-/// The work item a session was on, as its successor is told it.
+/// The task an older release's session was on, as its successor is told it.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Item {
     pub id: String,
@@ -168,18 +168,20 @@ pub struct Item {
 }
 
 impl Item {
-    pub fn of(store: &Store, id: &str) -> Option<Self> {
-        let item = store.work_get(id).ok().flatten()?;
-        let plan = item
-            .phase_plan_slug
+    /// The task `session`'s work began on, when an older release started it
+    /// on one.
+    pub fn of(store: &Store, session: &str) -> Option<Self> {
+        let task = store.session_task(session).ok().flatten()?;
+        let plan = task
+            .plan_slug
             .clone()
-            .filter(|_| matches!(store.item_plan(&item.id), Ok(None)))
-            .filter(|slug| store.doc_get(&item.channel, slug).ok().flatten().is_some());
+            .filter(|_| matches!(store.item_plan(&task.id), Ok(None)))
+            .filter(|slug| store.doc_get(&task.channel, slug).ok().flatten().is_some());
         Some(Self {
-            id: item.id,
-            title: item.title,
-            state: item.state,
-            body: item.body,
+            id: task.id,
+            title: task.title,
+            state: task.state,
+            body: task.body,
             plan,
         })
     }
@@ -205,11 +207,7 @@ impl Context {
     pub async fn read(store: &Store, backend: &dyn Backend, kind: Kind, old: &SessionRow) -> Self {
         let chain = lineage(store, old);
         let (root_prompt, later) = prompts(store, &chain);
-        let item = old
-            .work_item_id
-            .as_deref()
-            .filter(|id| !id.trim().is_empty())
-            .and_then(|id| Item::of(store, id));
+        let item = Item::of(store, &old.id);
         Self {
             kind,
             old: old.clone(),
@@ -287,7 +285,7 @@ pub struct Compose<'a> {
 
 /// The one first prompt of a session that carries another on, for every
 /// kind (continue, move, fork): `why`, the workspace, the lineage's root
-/// prompt, the later prompts, the work item and the handoff files. Callers
+/// prompt, the later prompts, the task an older release's session was on, and the handoff files. Callers
 /// add what is theirs to tell after it.
 pub fn compose(c: &Compose<'_>) -> String {
     let home = "~";
@@ -333,7 +331,7 @@ pub fn compose(c: &Compose<'_>) -> String {
     }
     if let Some(item) = c.item {
         note.push_str(&format!(
-            "\n\nIt was working on work item {} ({}), now {}.",
+            "\n\nIt was working on task {} ({}), {} when tracon last kept tasks.",
             item.id, item.title, item.state
         ));
         if !item.body.trim().is_empty() {
@@ -418,8 +416,8 @@ pub fn head_branch(backend: &dyn Backend, workspace: &str) -> Option<String> {
 /// The words of the plan an older release wrote for `old`'s item as a
 /// document, which no session here is recorded to have written.
 fn older_plan(store: &Store, old: &SessionRow) -> Option<String> {
-    let item = store.work_get(old.work_item_id.as_deref()?).ok()??;
-    let plan = crate::plans::of_item(store, &item).ok()??;
+    let task = store.session_task(&old.id).ok()??;
+    let plan = crate::plans::of_task(store, &task).ok()??;
     plan.slug.is_some().then_some(plan.body)
 }
 
@@ -486,7 +484,7 @@ pub fn brief(store: &Store, old: &SessionRow) -> String {
         ));
     }
     if let Some(plan) = older_plan(store, old) {
-        out.push_str(&format!("\n## The plan of its work item\n\n{plan}\n"));
+        out.push_str(&format!("\n## The plan of its task\n\n{plan}\n"));
     }
     let reviews = store.reviews_of_session(&old.id).unwrap_or_default();
     if !reviews.is_empty() {
@@ -641,7 +639,7 @@ fn leaving(prompt: &Prompt, max: usize) -> Prompt {
 
 /// The bundle of `old` as it leaves this node in a transfer package for a
 /// move or a fork (`kind`): `brief.md`, the scratchpad, the prompts and the
-/// work item always; `conversation.md` and `transcript/` only when the
+/// task it was on always; `conversation.md` and `transcript/` only when the
 /// operator ticked `send_transcript`. Text is redacted of secret-looking
 /// lines; a file that is not text is left on the source, as is anything over
 /// the caps, and the manifest says what and why.
@@ -755,16 +753,11 @@ pub async fn for_transfer(
         .skip(later.len().saturating_sub(PACKAGE_LATER_PROMPTS))
         .map(|p| leaving(p, LATER_PROMPT_CHARS))
         .collect();
-    let item = old
-        .work_item_id
-        .as_deref()
-        .filter(|id| !id.trim().is_empty())
-        .and_then(|id| Item::of(store, id))
-        .map(|item| Item {
-            body: redacted(&capped(&item.body, ITEM_BODY_CHARS)),
-            title: capped(&item.title, 512),
-            ..item
-        });
+    let item = Item::of(store, &old.id).map(|item| Item {
+        body: redacted(&capped(&item.body, ITEM_BODY_CHARS)),
+        title: capped(&item.title, 512),
+        ..item
+    });
     let root_id = chain.first().map_or(old.id.clone(), |s| s.id.clone());
     let manifest = json!({
         "old_id": old.id,
@@ -870,7 +863,6 @@ pub fn take_inbound(workspace_id: &str, scratch: &Path) -> bool {
 mod tests {
     use super::*;
     use crate::store::NewEvent;
-    use tracon_sync::ChangeOp;
 
     fn row(id: &str, from: Option<&str>) -> SessionRow {
         let mut s = crate::review::checks::tests::session_row(id, "/src/r");
@@ -970,7 +962,7 @@ mod tests {
         assert!(prompt.contains("~/handoff/c/"));
         assert!(prompt.contains("brief.md"));
         assert!(!prompt.contains("inherit none"));
-        assert!(!prompt.contains("work item"));
+        assert!(!prompt.contains("working on task"));
     }
 
     #[test]
@@ -992,7 +984,8 @@ mod tests {
             head: None,
         };
         let prompt = ctx.prompt("Why.");
-        assert!(prompt.contains("work item it-1 (Fix the invoices), now open"));
+        assert!(prompt
+            .contains("working on task it-1 (Fix the invoices), open when tracon last kept tasks"));
         assert!(prompt.contains("> Totals are off by a cent."));
         // Its plan is in the brief and the orientation, not behind a tool.
         assert!(!prompt.contains("plan-invoices"));
@@ -1041,14 +1034,20 @@ mod tests {
         let (store, mut old) = two_hops();
         old.work_item_id = Some("it-1".into());
         store
-            .write_change(
-                "n1",
-                &old.channel,
-                "work_item",
-                ChangeOp::Upsert,
-                "it-1",
-                json!({ "channel": old.channel, "title": "Invoices", "state": "open",
-                        "phase_plan_slug": "plan-it-1", "created_ms": 1, "updated_ms": 1 }),
+            .conn()
+            .execute(
+                "UPDATE session SET work_item_id = 'it-1' WHERE id = ?1",
+                [&old.id],
+            )
+            .unwrap();
+        store
+            .conn()
+            .execute(
+                "INSERT INTO work_item (id, channel, title, body, state, deps_json,
+                                        phase_plan_slug, site, site_seq, hlc_ms, created_ms,
+                                        updated_ms)
+                 VALUES ('it-1', ?1, 'Invoices', '', 'open', '[]', 'plan-it-1', 'n1', 1, 1, 1, 1)",
+                [&old.channel],
             )
             .unwrap();
         store
@@ -1062,7 +1061,7 @@ mod tests {
             )
             .unwrap();
         let brief = brief(&store, &old);
-        assert!(brief.contains("## The plan of its work item"), "{brief}");
+        assert!(brief.contains("## The plan of its task"), "{brief}");
         assert!(brief.contains("Round once, at the end."), "{brief}");
     }
 

@@ -1,11 +1,10 @@
 import { expect, test } from 'bun:test'
 import { generatedName } from './names'
-import { attemptState, executeFrom, reviewTone, sessionActions, workLinks } from './workLinks'
+import { attemptState, sessionActions, workLinks } from './workLinks'
 import type { WorkLinks } from './types'
 
 const links = (over: Partial<WorkLinks> = {}): WorkLinks => ({
   channel: 'personal',
-  task: { id: 'tttttttt-1', title: 'Fix the invoices', state: 'open' },
   plan: { session: 'aaaaaaaa-1', hash: 'h' },
   sessions: [
     { id: 'aaaaaaaa-1', phase: 'plan', state: 'closed', end_reason: 'phase_done', continued_from: null, created_ms: 1 },
@@ -37,7 +36,6 @@ test('the links row names everything linked to the work, in order', () => {
   const groups = workLinks(links(), { sessionId: 'bbbbbbbb-2' })
   const texts = groups.flatMap((g) => g.links.map((l) => l.text))
   expect(texts).toEqual([
-    'Task',
     'Plan',
     `plan ${generatedName('session', 'aaaaaaaa-1')}`,
     `execute ${generatedName('session', 'bbbbbbbb-2')}`,
@@ -47,9 +45,8 @@ test('the links row names everything linked to the work, in order', () => {
   ])
   const here = groups.flatMap((g) => g.links).find((l) => l.here)
   expect(here?.id).toBe('bbbbbbbb-2')
-  // A chip's text is not a handle ("Task", "execute <name>"); its kind lets Copy take the record's name.
+  // A chip's text is not a handle ("execute <name>"); its kind lets Copy take the record's name.
   expect(groups.flatMap((g) => g.links).filter((l) => l.kind).map((l) => [l.kind, l.id])).toEqual([
-    ['task', 'tttttttt-1'],
     ['session', 'aaaaaaaa-1'],
     ['session', 'bbbbbbbb-2'],
   ])
@@ -60,15 +57,9 @@ test('the links row names everything linked to the work, in order', () => {
 test('the links row leaves out what the work does not have', () => {
   const groups = workLinks(links({ plan: null, reviews: [], branch: null }), { sessionId: 'bbbbbbbb-2' })
   expect(groups.flatMap((g) => g.links.map((l) => l.text))).toEqual([
-    'Task',
     `plan ${generatedName('session', 'aaaaaaaa-1')}`,
     `execute ${generatedName('session', 'bbbbbbbb-2')}`,
   ])
-})
-
-test("on a task's page the row is its plan and branch: the page lists sessions and reviews itself", () => {
-  const groups = workLinks(links(), { itemId: 'tttttttt-1' })
-  expect(groups.flatMap((g) => g.links.map((l) => l.text))).toEqual(['Plan', 'fix/invoices'])
 })
 
 test('a session page offers its actions by state alone', () => {
@@ -83,26 +74,10 @@ test('a session page offers its actions by state alone', () => {
   }
   // Suspended: its own stop control is the End.
   expect(sessionActions({ ...failed, state: 'suspended', end_reason: null }, links())).toEqual({ execute: false, continue: true, end: false })
-  // Ended with its work done, live, continued already, or its task closed: nothing.
+  // Ended with its work done, live or continued already: nothing.
   expect(sessionActions({ ...failed, state: 'closed', end_reason: 'item_close' }, links()).continue).toBe(false)
   expect(sessionActions({ ...failed, state: 'running', end_reason: null }, links()).continue).toBe(false)
   expect(sessionActions(plan, links()).execute).toBe(false)
-  expect(sessionActions(failed, links({ task: { id: 't', title: 't', state: 'closed' } })).continue).toBe(false)
-})
-
-test("a task's Execute carries on from its latest session once it has ended", () => {
-  expect(executeFrom(links())).toBe('bbbbbbbb-2')
-  expect(executeFrom(links({ sessions: [] }))).toBe(null)
-  const live = { id: 'cccccccc-3', phase: 'execute', state: 'running', end_reason: null, continued_from: null, created_ms: 3 }
-  expect(executeFrom(links({ sessions: [live] }))).toBe(null)
-  expect(executeFrom(null)).toBe(null)
-})
-
-test("a review's row on its task's page", () => {
-  expect(reviewTone('approved')).toBe('ok')
-  expect(reviewTone('new')).toBe('wait')
-  expect(reviewTone('rejected')).toBe('dim')
-  expect(reviewTone('revising')).toBe('run')
 })
 
 test('the plan links to the session that wrote it, and one an older release wrote as a document is its slug', () => {

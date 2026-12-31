@@ -59,7 +59,7 @@ connecting, resuming or restarting the agent changes nothing on the node, and
 nothing times out.
 
 It gets the channel's tools: the database, the forge and the tracker, the
-node's documents and memory, the ledger, and review. `submit_review` takes the
+node's memory, and review. `submit_review` takes the
 path of your worktree; its repository must live under `[external] repo_roots`
 (`~/src` unless you say otherwise), so a linked worktree in a scratch directory
 is fine. The node captures the diff from it, skips the container checks (you
@@ -163,12 +163,7 @@ The session tools are offered here: `session_start`, `session_status`,
 They let your harness start sessions on the channel, read them, write to them and stop the
 ones it started. Every harness you run on a channel counts as one caller toward the
 channel's `agents` limits, and a session one of them started can be stopped by any of them.
-`work_close` takes the item's id, and refuses one a running session holds.
-`work_list` and `work_show` read the channel's ledger (`worktree` narrows it to
-that repository's project), and `work_update` and `work_delete` change or remove
-an item once you allow them; neither touches an item a running session holds,
-beyond rewording it. A
-verb the policy does not name returns at once with an `approval_id` and a card
+A verb the policy does not name returns at once with an `approval_id` and a card
 on your home; nothing has run. Allow it and the node runs the call itself;
 `approval_status` tells the agent what became of it. You can edit the
 arguments before allowing: the edit is checked against the tool's input schema

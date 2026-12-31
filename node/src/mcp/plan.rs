@@ -33,7 +33,7 @@ pub fn definitions() -> Vec<Value> {
         json!({
             "name": READ,
             "description": "Read the plan this session works from, whole: the one it wrote, or \
-                the one written by the session it carries on, or for its work item. Pass \
+                the one written by the session it carries on. Pass \
                 `session` to read the plan of another session on this channel.",
             "inputSchema": {
                 "type": "object",
@@ -69,18 +69,14 @@ pub async fn call(
             .filter(|s| s.channel == ctx.channel)
             .ok_or_else(|| format!("no session {id} on channel {}", ctx.channel))?,
     };
-    let plan = plans::find(
-        &access.store,
-        Some(&session.id),
-        session.work_item_id.as_deref(),
-    )
-    .map_err(|e| e.to_string())?
-    .ok_or_else(|| {
-        format!(
-            "no plan was written by session {}, by one it continues, or for its work item",
-            session.id
-        )
-    })?;
+    let plan = plans::find(&access.store, &session.id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| {
+            format!(
+                "no plan was written by session {} or by one it continues",
+                session.id
+            )
+        })?;
     let mut out = json!(plan);
     out["body"] = json!(plan.body);
     Ok(out)

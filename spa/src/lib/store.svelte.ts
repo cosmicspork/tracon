@@ -83,8 +83,6 @@ class Store {
   channels = $state<ChannelInfo[]>([])
   /** Model providers on the serving node and whether each is connected. */
   providers = $state<ProviderInfo[]>([])
-  /** Bumped when a work item changes anywhere on the mesh. */
-  workVersion = $state(0)
   /** Set briefly after the hub comes back: how many queued items went out. */
   reconnected = $state<number | null>(null)
   queue = $state<Queue>({ waiting: [], reviews: [], promotions: [], running: [], ended: [] })
@@ -632,7 +630,6 @@ class Store {
         break
       }
       case 'changes': {
-        if (frame.changes.some((c) => c.table === 'work_item')) this.workVersion += 1
         break
       }
     }

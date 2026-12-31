@@ -121,7 +121,7 @@ Top level:
 | `exec` | array of strings | required | The program and its arguments. The first is a plain relative path under `bin/`, and must be a regular, executable file in the archive. No argument may be empty or hold a NUL, or be `--socket`, `--data`, `--node-socket` or `--read-only` (or `--socket=…`), which the node appends. |
 | `egress` | array of strings | `[]` | `host` or `host:port`: a DNS name or IPv4 address, port 1-65535, or `*.domain` (optionally with a port) for every host under a domain of at least two labels, such as `*.atlassian.net:443`. Shown on cards, never enforced. Nodes before 0.56 refuse a wildcard. |
 | `formats` | array of strings | `[]` | Document formats this plugin owns: 1-32 lowercase letters, digits or `_`, each listed once. `markdown` and `source` are the node's own. |
-| `node_methods` | array of strings | `[]` | The node methods the plugin calls back (see [Calling the node back](#calling-the-node-back)): `approval/request`, `approval/status`, `approval/withdraw`, `notify`, `tools/call`, `work/create`, `work/show`, `work/list`, `events/subscribe`, each listed once. Naming any adds `--node-socket` to the start. |
+| `node_methods` | array of strings | `[]` | The node methods the plugin calls back (see [Calling the node back](#calling-the-node-back)): `approval/request`, `approval/status`, `approval/withdraw`, `notify`, `tools/call`, each listed once. The retired `work/create`, `work/show`, `work/list` and `events/subscribe` still load and are refused when called. Naming any adds `--node-socket` to the start. |
 | `replica` | `"snapshot"` | none | One node of each channel owns the plugin's data, named in Settings › Channels › Plugins; the channel's other nodes hold a read copy and send writes to the owner (see [Replicated data](#replicated-data)). Every `[[tool]]` then declares its own `replica`. Unset, each node keeps its own data. With any `[[credential]]`, every tool must say `"queue"` or `"owner"`: a read copy would answer without the credentials, so such a plugin runs, and is lent them, only on the owner (see [A plugin lent credentials on one node](#a-plugin-lent-credentials-on-one-node)). Nodes released before it refuse the key as an unknown field. |
 | `export` | array of strings | none | Required with `replica`, unless every tool says `"queue"` or `"owner"`, and refused without `replica`: the program and arguments that copy the plugin's data for the channel's other nodes, held to the rules of `exec`, and not taking `--data` or `--out`, which the node appends. See [Replicated data](#replicated-data). |
 | `data_schema` | integer | none | Required with `replica`, unless every tool says `"queue"` or `"owner"`, and refused without `replica`: the newest data schema version this build reads, as its `export` prints it. A read copy of a newer schema is not served on a node running this build; the last one it reads is, until the plugin is updated. |
@@ -1130,15 +1130,14 @@ the operator is notified why.
 
 ## Calling the node back
 
-A plugin can call the node to raise an approval card, wait on it and withdraw it, push a notification to the operator, call another plugin's tool, or create, read and follow work items on its channel's ledger. It always does this as itself.
+A plugin can call the node to raise an approval card, wait on it and withdraw it, push a notification to the operator, or call another plugin's tool. It always does this as itself.
 
 ### Declare the methods
 
 Name the methods your plugin calls in `tracon-plugin.toml`. The install card lists them under **Calls the node**, and an update's card shows any that are added or removed.
 
 ```toml
-node_methods = ["approval/request", "approval/status", "approval/withdraw", "notify", "tools/call",
-                "work/create", "work/show", "work/list", "events/subscribe"]
+node_methods = ["approval/request", "approval/status", "approval/withdraw", "notify", "tools/call"]
 ```
 
 Name only the methods you use. The node answers no others.
@@ -1176,9 +1175,9 @@ The node works out which plugin and channel a request comes from by the socket i
 | Code | Meaning |
 |---|---|
 | `-32001` | Wrong token (HTTP 401) |
-| `-32601` | The node has no such method, or your manifest doesn't name it |
+| `-32601` | The node has no such method, or your manifest doesn't name it. The [retired methods](#retired-methods) answer it too |
 | `-32602` | The method doesn't take those params, including unknown keys |
-| `-32003` | Refused. For `tools/call`, the `work/*` methods and `events/subscribe`, `data.decision` is `denied` or `asked` |
+| `-32003` | Refused. For `tools/call`, `data.decision` is `denied` or `asked` |
 | `-32000` | Failed: the called tool errored (`data.tool_error`), or the node couldn't do it |
 
 ### `approval/request`
@@ -1300,112 +1299,18 @@ Calls another plugin's tool as your plugin.
 
 **Returns** the tool's MCP result, `{ content, structuredContent? }`.
 
-### `work/create`
+### Retired methods
 
-```json
-{ "title": "DEV-1234: Rotate the SIS feed credentials",
-  "body": "Markdown",
-  "priority": "Planned",
-  "project": "https://gitlab.example.edu/group/repo.git",
-  "origin_ref": "task:0190c1..." }
-```
-
-Creates a work item on your channel, as your plugin.
-
-**Params**
-
-- `title`: required, not blank.
-- `body`: optional Markdown.
-- `priority`: optional. A level's name or a number, as `work_update` takes it. Left out,
-  the item gets `[work] default_priority`.
-- `project`: optional. A repository's remote URL (any spelling: `https://…`, `git@host:…`,
-  `ssh://…`), a project's name, or a project's id. A remote resolves to the same project
-  id a session on a checkout of that repository uses, so it works before any session has
-  run there. Left out, the item belongs to the whole channel.
-- `origin_ref`: optional, at most 256 bytes. Your own reference for the item. The node
-  stores it and gives it back, and never reads it.
-
-The node sets the item's `origin.plugin` to your plugin's name, from the socket the call
-arrived on. Sending `origin_plugin` is refused with `-32602`. The task page shows
-"Created by plugin `<name>`" with your `origin_ref`.
-
-**Returns** the item as [`work/show`](#workshow-and-worklist) does.
-
-### `work/show` and `work/list`
-
-```json
-{ "id": "3f2a91" }
-```
-
-```json
-{ "state": "open", "project": "tracon", "query": "credentials", "limit": 25, "origin": "self" }
-```
-
-Read your channel's ledger. They return what the `work_show` and `work_list` agent tools
-return, scoped to your channel. `work/show` takes an item's `id` (6 or more characters of
-it). `work/list` takes the agent tool's filters (`project`, `state`, `query`, `limit`) and
-`origin: "self"`, which lists only the items your plugin created. An item a plugin created
-carries `origin: { plugin, ref }`.
-
-### `events/subscribe`
-
-```json
-{ "topics": ["work"], "cursor": null, "wait_secs": 45 }
-```
-
-Waits for changes to the work items your plugin created, so you don't have to poll
-`work/list`.
-
-**Params**
-
-- `topics`: a list of topics. The node serves one, `work`: changes to items on your
-  channel whose `origin.plugin` is your plugin. Any other topic is refused with `-32602`.
-- `cursor`: the `cursor` the last call returned, or `null` to start from now, with no
-  backlog.
-- `wait_secs`: how long to wait for a change, at most 45, which is also the default.
-
-**Returns**
-
-```json
-{ "events": [
-    { "topic": "work", "kind": "updated", "id": "<work id>",
-      "item": { "...": "as work/show renders it" } } ],
-  "cursor": "opaque",
-  "still_waiting": false }
-```
-
-It returns at once when there are changes after `cursor`. Otherwise it waits up to
-`wait_secs` and returns no events, `still_waiting: true` and the same cursor.
-
-- `kind` is `created`, `updated` or `deleted`. Each event carries the whole item as it
-  stands now (`item` is `null` for `deleted`), so you never merge partial changes.
-  Several changes to one item since your cursor come as one event: `created` if the item
-  was created since then.
-- An item changes when it is edited, planned, published, merged or closed, and when a
-  session takes it. Changes a peer node made reach you once they are applied here.
-- The cursor is this node's own: keep it in your data directory and pass it after a
-  restart, of your plugin or of the node, to carry on without a gap. The node keeps a
-  week of changes. A cursor older than that, or one from another node's database, is
-  refused with `-32602` and `data.reason = "cursor_expired"`: resync with
-  `work/list { origin: "self" }`, then subscribe from `null`.
-
-### Policy for the `work/*` methods and `events/subscribe`
-
-The signed policy decides each call as the node's tool of the same name: `work_create`,
-`work_show`, `work_list` and `events_subscribe`. Rules and grants match them as they match an agent's calls.
-The arguments a rule reads are your params plus `plugin`, your plugin's name, so an allow
-rule can be scoped to one plugin with `args = { plugin = ["workboard"] }`. The shipped
-working agreements allow all four (`work_create`, `work_show` and `work_list` from bundle
-v30, `events_subscribe` from v31), so a plugin that declares them needs no policy change. A denied call is refused with `-32003` and `data.decision = "denied"`. A
-call that would be asked is refused with `data.decision = "asked"`, unless you pass `hold`. Each call is logged on the channel's external log under `plugin:<your name>`.
-Policy decides only the methods your manifest names; the rest get `-32601`.
+`work/create`, `work/show`, `work/list` and `events/subscribe` (whose only topic was
+`work`) went when tasks left the node for Workboard. A manifest that names one
+still installs and runs, so your other methods keep working; a call to one is refused with
+`-32601` and a message saying where tasks are now. Take them out of `node_methods`.
 
 ### Holding an asked call
 
 By default, a call through the node that policy would ask the operator about is refused
 with `data.decision = "asked"`. To have it put to the operator instead, the way an agent's
-asked call is, pass `hold` with any policy-decided method (`tools/call`, `work/create`,
-`work/show`, `work/list`, `events/subscribe`):
+asked call is, pass `hold` with `tools/call`:
 
 ```json
 { "name": "jira-review__transition",

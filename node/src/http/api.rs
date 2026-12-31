@@ -77,9 +77,6 @@ impl From<SessionError> for ApiError {
             | SessionError::BadBudget
             | SessionError::BudgetSpent(_)
             | SessionError::UnknownChannel(_)
-            | SessionError::NotReady(_)
-            | SessionError::InSession(_)
-            | SessionError::PlanRequired(_)
             | SessionError::Source(_)
             | SessionError::Unfit(_)
             | SessionError::Attachment(_) => StatusCode::UNPROCESSABLE_ENTITY,
@@ -351,7 +348,6 @@ pub async fn list_nodes(
                 v["reconciling"] = json!(crate::boundary::reconcile::running());
                 v["setup"] = setup_json();
                 v["default_channel"] = json!(s.cfg.live().session.default_channel);
-                v["work"] = work_json(&s);
                 build_facts(&mut v);
             }
             v
@@ -784,15 +780,6 @@ pub async fn get_mesh(State(s): State<AppState>) -> ApiResult<Json<serde_json::V
     Ok(Json(json!(state)))
 }
 
-/// How the ledger names priorities here, for the interface's pickers.
-fn work_json(s: &AppState) -> serde_json::Value {
-    let work = s.cfg.live().work.clone();
-    json!({
-        "priority_levels": work.levels(),
-        "default_priority": work.default_priority,
-    })
-}
-
 /// The node's own setup when its last attempt failed: why, when it tries
 /// again, and whether it has stopped. `null` otherwise. Settings offers to set
 /// up again from it.
@@ -829,7 +816,6 @@ pub(crate) fn node_json(s: &AppState) -> Result<serde_json::Value, ApiError> {
     // ask again. Only this node's own row carries it.
     v["models_probe_failure"] = json!(s.manager.probe_failure());
     v["default_channel"] = json!(s.cfg.live().session.default_channel);
-    v["work"] = work_json(s);
     // The policy this node runs beside the one its build ships, so Home can
     // say when a newer bundle is waiting to be applied. Read without waiting:
     // a caller may already hold the policy, and the line can wait a frame.
@@ -1027,7 +1013,7 @@ pub struct ExportTransferBody {
     #[serde(default)]
     delivery: TransferDelivery,
     /// `move` carries the candidate's session over: the new session takes
-    /// its work item, project and budget, and links back to it. Absent: a
+    /// its project and budget, and links back to it. Absent: a
     /// handoff, which leaves the source as it is.
     #[serde(default)]
     intent: transfers::TransferIntent,
@@ -1359,8 +1345,8 @@ pub struct ImportTransferBody {
 
 /// Turn one staged, verified transfer into a new, local session. A version 2
 /// package's branch is recreated with its commits on this node's own clone of
-/// its origin; a move's session takes over the source's work item, project
-/// and budget, links back to it, and is told the export note and the source's
+/// its origin; a move's session takes over the source's project and
+/// budget, links back to it, and is told the export note and the source's
 /// last state as its first prompt. A fork's session starts on its own
 /// branch, links to its source by `forked_from`, and its source is told. A
 /// version 1 package imports its files as it always has.
@@ -1479,17 +1465,9 @@ pub(super) async fn import_staged(
         .unwrap_or_else(|| format!("continuation/{}", id.get(..12).unwrap_or(&id)));
     // What a move takes over, as far as this node can see it. The source
     // session is linked when this node holds its row (a peer's sessions
-    // mirror here); the work item when it is on this channel here.
+    // mirror here).
     let continued_from = match moving {
         Some(source) => s.store().get_session(&source.session_id)?.map(|row| row.id),
-        None => None,
-    };
-    let mut work_item_id = match moving.and_then(|source| source.work_item_id.as_deref()) {
-        Some(item) => s
-            .store()
-            .work_get(item)?
-            .filter(|row| row.channel == channel)
-            .map(|row| row.id),
         None => None,
     };
     let carried_project = moving
@@ -1526,46 +1504,22 @@ pub(super) async fn import_staged(
         },
         (None, None) => None,
     };
-    let mut phase = match moving {
+    let phase = match moving {
         Some(source) if source.phase == Phase::Plan.as_str() => Phase::Plan,
         _ => Phase::Execute,
     };
-    // A fork takes the task it was given, or a new one made for it here
-    // (once: a retried import reuses it), never its source's.
-    if let (Some(source), Some(fork)) = (forking, fork) {
-        let made = s
-            .store()
-            .transfer_events(&id)?
-            .into_iter()
-            .find(|event| event.kind == "fork_item_created")
-            .and_then(|event| event.detail);
-        let chosen = match made {
-            Some(item) => super::fork::ForkTask::Made(item),
-            None => {
-                let chosen = super::fork::fork_task(
-                    s,
-                    &channel,
-                    project_id.as_deref(),
-                    source.work_item_id.as_deref(),
-                    fork,
-                )?;
-                if let super::fork::ForkTask::Made(item) = &chosen {
-                    s.store()
-                        .append_transfer_event(&id, "fork_item_created", Some(item), None)?;
-                }
-                chosen
-            }
-        };
-        phase = super::fork::fork_phase(s, &channel, &chosen);
-        work_item_id = chosen.item().map(str::to_string);
-    }
+    // An older node gives a fork a task of its own: its words go in the
+    // prompt, since nothing here keeps a task.
+    let task = match fork {
+        Some(fork) => fork.task(s.store())?,
+        None => None,
+    };
     let mut spec = NewSession {
         origin: None,
         channel: channel.clone(),
         repo_path: String::new(),
         branch: Some(branch.clone()),
         base: None,
-        work_item_id: work_item_id.clone(),
         model: match body.model.trim() {
             "" => fork
                 .and_then(|fork| fork.model.clone())
@@ -1731,8 +1685,7 @@ pub(super) async fn import_staged(
     spec.workspace_id = Some(workspace.id.clone());
     // What the source left, kept for the session's scratch volume
     // (`handoff/<source-id>/`, its scratchpad copied), which its start
-    // writes in. A fork is told the task it is on here, which may be one
-    // just made.
+    // writes in.
     if let (Some(bundle), Some(source)) = (
         transfer.payload.handoff.as_ref(),
         transfer.payload.source.as_ref(),
@@ -1743,8 +1696,7 @@ pub(super) async fn import_staged(
             tracing::warn!(transfer = %id, %error, "the handoff bundle that came with the package was not kept");
         }
     }
-    spec.initial_prompt =
-        transfers::first_prompt(&transfer, &branch, history, work_item_id.as_deref());
+    spec.initial_prompt = transfers::first_prompt(&transfer, &branch, history, task.as_ref());
     let session = match s.manager.create(spec).await {
         Ok(session) => session,
         Err(error) => {
@@ -1835,7 +1787,6 @@ pub(super) async fn import_staged(
         "source_session": told_source.map(|source| &source.session_id),
         "continued_from": continued_from,
         "forked_from": forking.map(|source| &source.session_id),
-        "work_item_id": work_item_id,
         "project_id": session.project_id,
         "source_close": moving.and(source_close),
         "source_notice": forking.and(source_close),
@@ -2149,7 +2100,6 @@ pub async fn forge_repos(
 pub struct ReadinessQuery {
     channel: String,
     repo: String,
-    work_item: Option<String>,
 }
 
 /// Whether a repository is ready to investigate, to verify and to publish
@@ -2182,15 +2132,7 @@ pub async fn readiness(
         ));
     }
     Ok(Json(
-        crate::readiness::readiness(
-            &s.manager,
-            &s.tools,
-            &s.node_id,
-            &q.channel,
-            repo,
-            q.work_item.as_deref().filter(|id| !id.is_empty()),
-        )
-        .await,
+        crate::readiness::readiness(&s.manager, &s.tools, &s.node_id, &q.channel, repo).await,
     ))
 }
 
@@ -2469,151 +2411,6 @@ fn origin_offered(s: &AppState, origin: Option<&str>) -> ApiResult<()> {
         ));
     }
     Ok(())
-}
-
-/// One prompt: the work item and the session that starts on it.
-#[derive(serde::Deserialize)]
-pub struct ComposeBody {
-    pub channel: String,
-    pub title: String,
-    #[serde(default)]
-    pub body: String,
-    /// Unset: `[work] default_priority`.
-    #[serde(default)]
-    pub priority: Option<i64>,
-    pub repo_path: String,
-    #[serde(default)]
-    pub branch: Option<String>,
-    #[serde(default)]
-    pub base: Option<String>,
-    #[serde(default)]
-    pub workspace_id: Option<String>,
-    #[serde(default = "plan_phase")]
-    pub phase: Phase,
-    #[serde(default)]
-    pub model: String,
-    #[serde(default)]
-    pub budget_tokens: Option<i64>,
-    #[serde(default)]
-    pub node_id: Option<String>,
-    /// The harness to run on, for a model either harness runs; absent, the
-    /// model's credential decides.
-    #[serde(default)]
-    pub harness: Option<String>,
-    /// The runtime to execute on, of those `node_id` offers; empty, the
-    /// node's placement rules decide (`NewSession::execute_on`).
-    #[serde(default, deserialize_with = "crate::provider::de_execute_on")]
-    pub execute_on: Option<crate::provider::ProviderKind>,
-    /// The page the work came from (`NewSession::origin`).
-    #[serde(default)]
-    pub origin: Option<String>,
-}
-
-fn plan_phase() -> Phase {
-    Phase::Plan
-}
-
-/// Start work from a prompt: the item is written first, then the session on
-/// it. A session refused after the item exists keeps the item — the operator
-/// typed it, and it is the only copy — and the refusal carries the item's id
-/// so the interface can say where the words went.
-///
-/// Read strictly, as `create_session` is: an unknown key is refused by name.
-pub async fn compose(
-    State(s): State<AppState>,
-    super::strict::StrictJson(c): super::strict::StrictJson<ComposeBody>,
-) -> Response {
-    match compose_inner(s, c).await {
-        Ok(r) => r,
-        Err(e) => e.into_response(),
-    }
-}
-
-async fn compose_inner(s: AppState, c: ComposeBody) -> ApiResult<Response> {
-    origin_offered(&s, c.origin.as_deref())?;
-    // Refused before the item is written, as the checks below are.
-    if let Some(named) = &c.origin {
-        crate::session::origin(named).map_err(|why| ApiError(StatusCode::CONFLICT, why))?;
-    }
-    // A new item has no plan, and execute requires one, so this could only
-    // ever write an item and then refuse the session. Refused before the write.
-    if c.phase == Phase::Execute {
-        return Err(ApiError(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "compose starts a new item, which has no plan yet: compose with phase plan, \
-             then run execute on the item"
-                .into(),
-        ));
-    }
-    // A runtime that cannot be asked for is refused before the item is
-    // written, like the phase above.
-    s.manager
-        .check_runtime_choice(c.node_id.as_deref(), c.execute_on)?;
-    let item = crate::corpus::work::create(
-        s.store(),
-        s.manager.bus(),
-        &s.node_id,
-        crate::corpus::work::NewWork {
-            channel: c.channel.clone(),
-            project_id: None,
-            title: c.title,
-            body: c.body,
-            deps: vec![],
-            priority: c.priority.unwrap_or(s.cfg.live().work.default_priority),
-            discovered_from: None,
-            discovered_by_session: None,
-            discovered_by_lane: None,
-            origin_plugin: None,
-            origin_ref: None,
-        },
-    )
-    .map_err(work_err)?;
-    let spec = NewSession {
-        origin: c.origin,
-        channel: c.channel,
-        repo_path: c.repo_path,
-        workspace_id: c.workspace_id,
-        parent_session: None,
-        continued_from: None,
-        forked_from: None,
-        harness: c.harness,
-        on_exhaustion: None,
-        told_reviews: Vec::new(),
-        execute_on: c.execute_on,
-        started_by: crate::session::StartedBy::Operator,
-        sessions_budget_tokens: None,
-        also_read: None,
-        request_id: None,
-        project_id: None,
-        branch: c.branch,
-        base: c.base,
-        work_item_id: Some(item.id.clone()),
-        model: c.model,
-        budget_tokens: c.budget_tokens,
-        initial_prompt: None,
-        node_id: c.node_id,
-        phase: c.phase,
-        review_id: None,
-        base_sha: None,
-    };
-    match s.manager.create(spec).await {
-        Ok(row) => Ok((
-            StatusCode::CREATED,
-            Json(json!({ "work": item, "session": row })),
-        )
-            .into_response()),
-        Err(e) => {
-            let ApiError(code, message) = ApiError::from(e);
-            Ok((
-                code,
-                Json(json!({
-                    "error": { "code": code.as_u16(), "message": message },
-                    "work_item_id": item.id,
-                })),
-            )
-                .into_response())
-        }
-    }
 }
 
 pub async fn get_session(
@@ -3048,27 +2845,15 @@ pub async fn archive_ended(State(s): State<AppState>) -> ApiResult<Json<serde_js
     Ok(Json(json!({ "archived": rows.len() })))
 }
 
-/// What a task is linked to: its plan, its sessions, their reviews and the
-/// requests those were published as, and the branch. Recorded state only.
-pub async fn work_links(
-    State(s): State<AppState>,
-    Path(id): Path<String>,
-) -> ApiResult<Json<serde_json::Value>> {
-    links(&s, crate::lifecycle::Subject::Item(id))
-}
-
-/// The same, reached from a session: its task's links, or else its
-/// lineage's.
+/// What a session's lineage is linked to: its plan, its sessions, their
+/// reviews and the requests those were published as, and the branch.
+/// Recorded state only.
 pub async fn session_links(
     State(s): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    links(&s, crate::lifecycle::Subject::Session(id))
-}
-
-fn links(s: &AppState, subject: crate::lifecycle::Subject) -> ApiResult<Json<serde_json::Value>> {
-    let links = crate::lifecycle::links(s.store(), &subject)?
-        .ok_or(ApiError(StatusCode::NOT_FOUND, "no such work".into()))?;
+    let links = crate::lifecycle::links(s.store(), &id)?
+        .ok_or(ApiError(StatusCode::NOT_FOUND, "no such session".into()))?;
     Ok(Json(json!(links)))
 }
 
@@ -3089,7 +2874,7 @@ pub struct ContinueBody {
 /// Continue the work from an ended or suspended session, from its
 /// workspace: carried on in place where a node restart, an exhausted
 /// provider or its harness's death cut it off, otherwise a new session on its
-/// workspace, branch and task (`lifecycle::carry_on`).
+/// workspace and branch (`lifecycle::carry_on`).
 pub async fn continue_session(
     State(s): State<AppState>,
     Path(id): Path<String>,
@@ -3109,17 +2894,6 @@ pub async fn continue_session(
     )
     .await?;
     Ok((StatusCode::CREATED, Json(json!(row))))
-}
-
-/// Close the task, whatever state it is in: the item closes and any session
-/// holding it ends, a suspended one at once. The operator's call alone; no
-/// session closes the item it holds.
-pub async fn close_task(
-    State(s): State<AppState>,
-    Path(id): Path<String>,
-) -> ApiResult<Json<serde_json::Value>> {
-    let item = crate::lifecycle::close_task(&s.manager, &id).await?;
-    Ok(Json(json!(item)))
 }
 
 /// Whether this node is holding its machine awake, why, and the last
@@ -3942,7 +3716,7 @@ async fn review_detail(s: &AppState, r: &crate::store::ReviewRow) -> ApiResult<s
         _ => None,
     };
     // Pinned on the revision at submit time: what the operator is deciding
-    // on must never silently drift because the work item was re-scoped after
+    // on must never silently drift because the task was re-scoped after
     // this candidate was reviewed.
     let requirements = revision.as_ref().and_then(|revision| {
         revision
@@ -6841,214 +6615,33 @@ pub async fn get_doc(
     Ok(Json(value))
 }
 
-// ---- work ledger ----
-
-#[derive(Deserialize, Default)]
-pub struct WorkQuery {
-    pub channel: Option<String>,
-    /// A project's id, or `none` for items that belong to no project.
-    pub project_id: Option<String>,
-    /// `ready`, `blocked`, `in_session`, `published` (open, its change
-    /// published and not merged), `open` (all but closed), or
-    /// `closed`; default all.
-    pub state: Option<String>,
-    /// Words every item must contain (`corpus::work::matches`).
-    pub q: Option<String>,
-}
-
-/// `GET /api/work?channel=&project_id=&state=&q=`: the ledger with derived
-/// readiness, in the deterministic order every node agrees on.
-pub async fn list_work(
-    State(s): State<AppState>,
-    Query(q): Query<WorkQuery>,
-) -> ApiResult<Json<serde_json::Value>> {
-    let channel = q.channel.clone().ok_or(ApiError(
-        StatusCode::BAD_REQUEST,
-        "channel is required".into(),
-    ))?;
-    let items = crate::corpus::work::select(
-        s.store(),
-        &channel,
-        q.project_id.as_deref(),
-        q.state.as_deref(),
-        q.q.as_deref(),
-    )?;
-    Ok(Json(json!({ "items": items })))
-}
-
-/// `GET /api/work/export`: every item of every channel this node holds, for
-/// `tracon work export`.
+/// `GET /api/work/export`: every task an older release stored here, of every
+/// channel this node holds, for `tracon work export`.
 pub async fn export_work(State(s): State<AppState>) -> ApiResult<Json<serde_json::Value>> {
     Ok(Json(json!({ "items": s.store().work_export()? })))
 }
 
-/// `GET /api/projects?channel=`: the projects this node knows on a channel,
-/// each with how many items belong to it, open and in all.
+#[derive(Deserialize)]
+pub struct ProjectsQuery {
+    pub channel: Option<String>,
+}
+
+/// `GET /api/projects?channel=`: the projects this node knows on a channel.
 pub async fn list_projects(
     State(s): State<AppState>,
-    Query(q): Query<WorkQuery>,
+    Query(q): Query<ProjectsQuery>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    use tracon_sync::work::Readiness;
-    let channel = q.channel.clone().ok_or(ApiError(
+    let channel = q.channel.ok_or(ApiError(
         StatusCode::BAD_REQUEST,
         "channel is required".into(),
     ))?;
-    let items = s.store().work_status(&channel, None)?;
-    let count = |id: Option<&str>| {
-        let mine = items.iter().filter(|v| v.item.project_id.as_deref() == id);
-        let total = mine.clone().count();
-        let open = mine.filter(|v| v.readiness != Readiness::Closed).count();
-        (open, total)
-    };
     let projects: Vec<_> = s
         .store()
         .project_list(&channel)?
         .into_iter()
-        .map(|p| {
-            let (open, total) = count(Some(&p.id));
-            json!({ "id": p.id, "name": p.name, "remote_url": p.remote_url, "open": open, "total": total })
-        })
+        .map(|p| json!({ "id": p.id, "name": p.name, "remote_url": p.remote_url }))
         .collect();
-    let (open, total) = count(None);
-    Ok(Json(json!({
-        "projects": projects,
-        "none": { "open": open, "total": total },
-    })))
-}
-
-/// `GET /api/work/ready?channel=&project_id=`: what a session may pick.
-pub async fn ready_work(
-    State(s): State<AppState>,
-    Query(q): Query<WorkQuery>,
-) -> ApiResult<Json<serde_json::Value>> {
-    let channel = q.channel.clone().ok_or(ApiError(
-        StatusCode::BAD_REQUEST,
-        "channel is required".into(),
-    ))?;
-    let items = s.store().work_ready(&channel, q.project_id.as_deref())?;
-    Ok(Json(json!({ "items": items })))
-}
-
-#[derive(Deserialize)]
-pub struct NewWorkBody {
-    pub channel: String,
-    #[serde(default)]
-    pub project_id: Option<String>,
-    pub title: String,
-    #[serde(default)]
-    pub body: String,
-    #[serde(default)]
-    pub deps: Vec<String>,
-    /// Unset: `[work] default_priority`.
-    #[serde(default)]
-    pub priority: Option<i64>,
-    #[serde(default)]
-    pub discovered_from: Option<String>,
-}
-
-pub async fn add_work(
-    State(s): State<AppState>,
-    Json(w): Json<NewWorkBody>,
-) -> ApiResult<Json<serde_json::Value>> {
-    let item = crate::corpus::work::create(
-        s.store(),
-        s.manager.bus(),
-        &s.node_id,
-        crate::corpus::work::NewWork {
-            channel: w.channel,
-            project_id: w.project_id,
-            title: w.title,
-            body: w.body,
-            deps: w.deps,
-            priority: w.priority.unwrap_or(s.cfg.live().work.default_priority),
-            discovered_from: w.discovered_from,
-            discovered_by_session: None,
-            discovered_by_lane: None,
-            origin_plugin: None,
-            origin_ref: None,
-        },
-    )
-    .map_err(work_err)?;
-    Ok(Json(json!(item)))
-}
-
-pub async fn get_work(
-    State(s): State<AppState>,
-    Path(id): Path<String>,
-) -> ApiResult<Json<serde_json::Value>> {
-    let item = s
-        .store()
-        .work_get(&id)?
-        .ok_or(ApiError(StatusCode::NOT_FOUND, format!("no task {id}")))?;
-    let view = s
-        .store()
-        .work_status(&item.channel, None)?
-        .into_iter()
-        .find(|v| v.item.id == id);
-    let sessions = s.store().sessions_of_work_item(&id)?;
-    let discovered: Vec<_> = s
-        .store()
-        .work_list(&item.channel, None)?
-        .into_iter()
-        .filter(|w| w.discovered_from.as_deref() == Some(id.as_str()))
-        .map(|w| json!({ "id": w.id, "title": w.title, "state": w.state }))
-        .collect();
-    Ok(Json(json!({
-        "item": view,
-        "sessions": sessions,
-        "discovered": discovered,
-    })))
-}
-
-/// `PUT /api/work/{id}` with any of title, body, deps, priority, state.
-pub async fn put_work(
-    State(s): State<AppState>,
-    Path(id): Path<String>,
-    Json(patch): Json<crate::corpus::work::Patch>,
-) -> ApiResult<Json<serde_json::Value>> {
-    let closing = patch.state.as_deref() == Some(tracon_sync::work::CLOSED);
-    let holder = if closing {
-        s.store().session_holding(&id)?
-    } else {
-        None
-    };
-    let item = crate::corpus::work::update(
-        s.store(),
-        s.manager.bus(),
-        &s.node_id,
-        &id,
-        patch,
-        holder.as_ref().map(|h| h.id.as_str()),
-    )
-    .map_err(work_err)?;
-    if let Some(h) = holder {
-        s.manager
-            .item_closed(&h.id, "closed by the operator", false)
-            .await;
-    }
-    Ok(Json(json!(item)))
-}
-
-pub async fn delete_work(
-    State(s): State<AppState>,
-    Path(id): Path<String>,
-) -> ApiResult<Json<serde_json::Value>> {
-    let removed = crate::corpus::work::remove(s.store(), s.manager.bus(), &s.node_id, &id)
-        .map_err(work_err)?;
-    if !removed {
-        return Err(ApiError(StatusCode::NOT_FOUND, format!("no task {id}")));
-    }
-    Ok(Json(json!({ "ok": true })))
-}
-
-pub(super) fn work_err(e: crate::corpus::work::WorkError) -> ApiError {
-    use crate::corpus::work::WorkError::*;
-    match e {
-        Title => ApiError(StatusCode::BAD_REQUEST, e.to_string()),
-        Refused(_) => ApiError(StatusCode::CONFLICT, e.to_string()),
-        Missing(_) => ApiError(StatusCode::NOT_FOUND, e.to_string()),
-        Store(e) => ApiError::from(e),
-    }
+    Ok(Json(json!({ "projects": projects })))
 }
 
 #[derive(Deserialize, Default)]
@@ -9178,6 +8771,19 @@ impl crate::mesh::forward::CommandExecutor for AppState {
             } => close_moved_source(self, sender, &transfer_id, &session_id).await,
             C::Create { spec, work_item } => {
                 async {
+                    // An older node starts a session on a task and sends the
+                    // task with it. Started without it, the session would
+                    // have nothing to work from, so it is refused instead.
+                    if work_item.is_some() || !spec["work_item_id"].is_null() {
+                        return Err(ApiError::new(
+                            StatusCode::UNPROCESSABLE_ENTITY,
+                            format!(
+                                "{} keeps no tasks: start the session from a prompt, or \
+                                 update this node",
+                                self.cfg.node_name
+                            ),
+                        ));
+                    }
                     let mut spec: NewSession = serde_json::from_value(spec).map_err(|error| {
                         ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, error.to_string())
                     })?;
@@ -9200,8 +8806,7 @@ impl crate::mesh::forward::CommandExecutor for AppState {
                     // credential when there is none yet. A sender older than
                     // identity forwarding sends its own clone's path, which
                     // names the repository it meant. Anything this node would
-                    // refuse is refused before the item is written, in words
-                    // that say which node refused it: relayed, "this node"
+                    // refuse is refused here, in words that say which node refused it: relayed, "this node"
                     // reads as the sender.
                     if spec.workspace_id.is_none() {
                         let state_dir = Config::state_dir();
@@ -9223,30 +8828,6 @@ impl crate::mesh::forward::CommandExecutor for AppState {
                                 )
                             },
                         )?;
-                    }
-                    if let Some(change) = work_item {
-                        if change.table != "work_item"
-                            || change.op != proto::frame::ChangeOp::Upsert
-                            || change.site != sender
-                            || spec.work_item_id.as_deref() != Some(change.id.as_str())
-                            || change.row["channel"].as_str() != Some(spec.channel.as_str())
-                        {
-                            return Err(ApiError::new(
-                                StatusCode::FORBIDDEN,
-                                "the task prerequisite must be the sender's matching work item",
-                            ));
-                        }
-                        self.store().apply_changes(
-                            sender,
-                            &spec.channel,
-                            std::slice::from_ref(&change),
-                        )?;
-                        self.manager
-                            .bus()
-                            .publish_untapped(crate::stream::Frame::Changes {
-                                channel: spec.channel.clone(),
-                                changes: vec![change],
-                            });
                     }
                     self.manager
                         .create(spec)

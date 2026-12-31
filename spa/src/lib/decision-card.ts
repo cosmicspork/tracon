@@ -89,7 +89,7 @@ export interface DecisionModel {
   titleHref: string | null
   meta: MetaPart[]
   /** What the session was started to do, and the ways into it. */
-  intent: { text: string; branch: string | null; session_id: string | null; task_id: string | null } | null
+  intent: { text: string; branch: string | null; session_id: string | null } | null
   /** The item's own page. */
   href: string | null
   slots: { open: CardAction | null; no: CardAction | null; yes: CardAction | null }
@@ -128,7 +128,7 @@ function rawCommand(p: Pick<Permission, 'raw_input'>): string | null {
 function intentLine(p: Permission): DecisionModel['intent'] {
   const branch = p.intent?.branch ?? null
   const text = intentLabel(p.intent && branch ? { ...p, intent: { ...p.intent, branch: null } } : p)
-  return { text, branch, session_id: p.session_id ?? null, task_id: p.intent?.work_item_id ?? null }
+  return { text, branch, session_id: p.session_id ?? null }
 }
 
 export function permissionCard(p: Permission, ctx: CardContext): DecisionModel {

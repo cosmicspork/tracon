@@ -1,49 +1,27 @@
 # Starting work
 
 Work starts by typing what needs doing. A plain prompt starts an execute session
-with no work item at all: the text is held as a durable draft and sent once the
-harness comes up, so a closed tab or a lost connection loses nothing. Turning that
-same prompt into a tracked work item — with a title, a plan phase, and a place other
-sessions can pick it up from — is explicit, through the composer's **mode** segment
-(**plan first**) or `/api/compose`. Either way nothing about the workflow is mandatory: the channel's
+with no plan: the text is held as a durable draft and sent once the
+harness comes up, so a closed tab or a lost connection loses nothing. To have a plan
+written first, for you to read before any code is, choose **plan first** in the
+composer's **mode** segment (`phase: "plan"` on `POST /api/sessions`). Either way nothing about the workflow is mandatory: the channel's
 phase bindings are presets, not requirements, supplying a model and budget only when
 the session does not name its own; if neither does, the node falls back to a model
 already in its catalogue and records which source actually won as the session's
 `model_source`. Under the prompt, one bar of segments holds every choice a start
 makes (channel, runs on, model, mode, repository, branch, and the budget); each opens
 its own picker when a session needs something other than the usual. The model segment
-names the model that will actually run for the phase the start begins. `POST /api/sessions` and `/api/compose`
-refuse a key they do not know with a 422 that names it (`error.kind` is
-`unknown_field`), and suggest the field it was probably meant for: a plan session's
-task goes in `work_item_id`, not `work_item`. A session that spends its budget is
+names the model that will actually run for the phase the start begins. `POST /api/sessions`
+refuses a key it does not know with a 422 that names it (`error.kind` is
+`unknown_field`), and suggests the field it was probably meant for. A session that spends its budget is
 held, not ended: it is paused at the end of the turn that spent it, with its harness and
 context kept, until the operator raises the budget (on its page, or
 `POST /api/sessions/{id}/budget`) and it carries on. A channel at its daily ceiling
 starts no session at all. A session's header shows its spend live: each model call
 of the open turn adds to it as it finishes, before the turn settles.
 
-From a terminal, `tracon work start <id>` starts a session on a work item the way
-the Composer does, with no request body to write:
-
-```sh
-tracon work start 71e64e12                  # plan if the item has no plan yet, else execute
-tracon work start 71e64e12 --node homelab   # on a peer: its name, a unique id prefix, or `self`
-tracon work start 71e64e12 --phase execute --branch feat/plugin-supervisor
-```
-
-The session starts in the item's project repository (its forge remote); an item with
-no project, or a project with no remote, needs `--repo <forge url>`. The phase is
-`plan` until a session of the item has written its plan, then `execute`. The branch is the
-one the item's latest session ran on, so execute carries on from the plan's branch; with
-no earlier session the node names a new `feat/tracon-<id>` branch. The model and
-harness are left to the channel's phase binding and the node's `[harness] id` unless
-`--model` or `--harness` names them. It prints the session id, node, phase, branch,
-model and its link; `--json` prints the row. A refusal from the node (the item is
-blocked or held by another session, execute without a plan, the channel at its
-ceiling) is printed as the node gave it, and the command fails.
-
-`tracon session start "<prompt>"` starts a session with no work item, from a prompt,
-with the same choices: `--channel`, `--repo`, `--branch`, `--base`, `--model`,
+From a terminal, `tracon session start "<prompt>"` starts a session the way the Composer
+does, with the same choices: `--channel`, `--repo`, `--branch`, `--base`, `--model`,
 `--harness`, `--phase`, `--budget` and `--node`. With no `--repo` it starts in the
 current directory's Git repository, by its `origin` remote (or its only remote); a
 directory with no such remote, or one that is not on GitHub or GitLab, is refused
@@ -57,13 +35,17 @@ git log -1 --format=%B | tracon session start - --node homelab --budget 400000
 
 It prints the session id and name, node, phase, branch, model and its link; `--json`
 prints the session as the node returned it. Refusals are printed as the node gave
-them, with a non-zero exit, as for `work start`.
+them, with a non-zero exit.
+
+The node keeps no tasks of its own. A task app such as Workboard keeps them, and can open
+a filled-in start on this node ([From your own apps](#from-your-own-apps)); `tracon work
+export` prints the tasks an older release stored.
 
 ### Coming back to work
 
-A session page and a task page each show one row of links to what the work is linked
-to: Task, Plan, Sessions, Review, the pull or merge request, Branch. It is recorded
-state only, read from `GET /api/sessions/{id}/links` and `GET /api/work/{id}/links`.
+A session page shows one row of links to what the work is linked
+to: Plan, Sessions, Review, the pull or merge request, Branch. It is recorded
+state only, read from `GET /api/sessions/{id}/links`.
 
 A session page adds a few actions beside its state, by state:
 
@@ -78,18 +60,13 @@ Continue and Execute carry the work on from that session's workspace
 (`POST /api/sessions/{id}/continue`); after a written plan the new session executes it.
 
 A plan belongs to the session that wrote it. A plan session ends by calling `plan_write`
-with the plan as Markdown; written again, it replaces the one before. It needs no task:
+with the plan as Markdown; written again, it replaces the one before:
 `tracon session start "<prompt>" --phase plan` plans from a prompt alone, and the page of a
 session that wrote one shows it above **Execute** and **End**. To change it, message the
 plan session. The execute session that carries it on is given the plan in its
 orientation, reads it whole with `plan_read`, and finds it however many sessions came
-between. A session started on a task finds the latest plan a session of that task wrote.
-A task whose plan an older release wrote as the document `plan-<item id>` still uses it.
-A new direction is typed in the message box once it runs. End closes the task, or puts
-a plain session away. A task page offers **Plan** (**Plan again** once a plan exists),
-**Execute**, which starts from the last session's workspace when there is one, and
-**Close** and **Delete**. A task ends when its change merges or when you close it,
-nothing else.
+between. A new direction is typed in the message box once it runs. End puts the work away.
+Work that began on a task an older release kept still finds that task's plan.
 
 ### From your own apps
 
@@ -137,7 +114,7 @@ run has started or been refused; its run, and the session, are kept.
 
 A run is an ordinary start, under the same policy, gates, budget and review as any
 other. Every run sends the prompt as its first message; a plan run ends once its plan is
-written, for you to **Execute**, and writes no task. The session's log opens with a `scheduled_start` event naming the schedule, the
+written, for you to **Execute**. The session's log opens with a `scheduled_start` event naming the schedule, the
 run and its rule. A start the node refuses (a channel at its daily ceiling, no usable
 model, a runtime it cannot use) is a failed run carrying the refusal's words, and
 starts nothing.
@@ -196,9 +173,9 @@ placed afresh.
 
 Each node advertises the runtimes it offers in its hello (`runtimes` on the node: its
 own runtime), marking it `default`. A start can name one of them as
-`execute_on` on `POST /api/sessions`, `/api/compose`, `POST /api/sessions/{id}/fork`,
+`execute_on` on `POST /api/sessions`, `POST /api/sessions/{id}/fork`,
 a continuation (`execute_on` beside `session_id`), and a transfer's import, or with
-`--runs-on` on `tracon session start`, `tracon work start` and `tracon session fork`.
+`--runs-on` on `tracon session start` and `tracon session fork`.
 Empty or absent, the node's placement rules decide as they always have. Named, the
 session runs there or not at all: a runtime the node does not offer is refused at
 the start, and one it offers but that cannot take the session now (full, its
@@ -228,7 +205,7 @@ In the web interface the composer has two segments for this: **node**, the node 
 supervises the session (shown when there is more than one to choose), then **runs
 on**, the runtimes that node offers. Its first option lets the node decide and says
 what that resolves to now; picking another node clears the runtime choice. Session
-rows, task rows and the session header show
+rows and the session header show
 both, the node chip and then the runtime with the runner icon (`runs here · podman`
 on this node's own runtime and `runs there · kubernetes` on a peer's). "Move or fork"
 lists each node with its runtimes as one choice, so "fork onto home's Kubernetes
@@ -311,7 +288,7 @@ it would find changes — a provider connected, disconnected or removed from
 `node.toml` (its models leave the pickers), its key set, or the boundary passing a
 check. When the last of those probes failed, the Providers card in Settings says why
 and offers **Retry**; nowhere else does, and the pickers keep the list from before.
-When a peer runs the task, choose or name the forge repository
+When a peer runs the session, choose or name the forge repository
 (`github.com/owner/name`) the same way: the peer starts from its own clone of it,
 cloning it with its own channel forge credential (or anonymously) if it has none.
 This node's clones and browser imports are not transferred. Changing runner or channel clears the old
@@ -441,8 +418,8 @@ acceptable: one pinned by digest, or listed in `[sandbox] approved_images`.
 
 Before its first prompt every session is handed one orientation, assembled by the
 node and mounted read-only. Nothing about it is a file in the worktree, and nothing
-in it can be edited from inside the session. A session started on a work item or a
-review is then sent a one-line kickoff as that first prompt (plan this item, carry it out following its plan, or review this change), so starting
+in it can be edited from inside the session. A session that carries out a plan or reads a
+review is then sent a one-line kickoff as that first prompt, so starting
 work is one action; a plain session waits for the prompt you give it.
 
 It has two parts, and the split is the point. The **system orientation** is
@@ -575,7 +552,7 @@ on, so it refuses messages sent through that node.
 
 A coordinator is a session kind beside plan, execute and review, for an agent whose
 work is to start and direct other sessions. Start one with `phase: "coordinator"` and
-a prompt, and no repository, branch, base, task or review:
+a prompt, and no repository, branch, base or review:
 
 ```json
 POST /api/sessions
@@ -588,7 +565,7 @@ POST /api/sessions
   image, with no repository and no credential. Nothing in the sandbox reaches the
   network: no host, no upstream, nothing but the model gateway. Its files are kept with
   the session and download from its page like any workspace.
-- **Its tools** are the session tools, memory, documents, work items, questions,
+- **Its tools** are the session tools, memory, questions,
   reports, notifications, `report_issue`, `web_fetch` and `web_search`, the forge reads,
   the forge writes that act on a change or issue that already exists, and the tools of
   the plugins on its channel. Each is decided by the policy and its cards as from any
@@ -653,7 +630,7 @@ is handed what that session left, read-only, under `~/handoff/<old-id>/`:
 
 - `brief.md`: the lineage's first task as the operator wrote it (capped at 8,000
   characters), the prompts the operator and other agents sent since (the last 12, each
-  capped), the work item, the reviews it carries, and the old session's own messages;
+  capped), the reviews it carries, and the old session's own messages;
 - `conversation.md` and `transcript/`: the full-text conversation and the harness's
   record, as in a compaction save;
 - `scratchpad/`: the old scratchpad, which is also copied into the new session's own;
@@ -1354,8 +1331,7 @@ recently used entries, a hit counting as a use. **Settings → Nodes** shows wha
 takes as *Artefact stash*. Neither tool is asked: they reach nothing beyond this
 node.
 
-**Work → Evidence** browses captured candidates without requiring an ID. Reviews,
-sessions, and work items link to the corresponding owner and channel; a peer's
+Reviews and sessions link to the owner and channel of what they captured; a peer's
 candidates are read from that owner. A missing local candidate is not evidence
 that a peer has none.
 
@@ -1428,7 +1404,7 @@ one's log:
 
 The session resubmits under the same `review_id`, so the review comes back to you as a
 new revision, and nothing reaches the forge until you approve it. Each follow-up is a
-`ci_follow_up` event on the session and its task ("CI failed on `node`, reopened,
+`ci_follow_up` event on the session ("CI failed on `node`, reopened,
 follow-up 1 of 2"). It is made once per head and counted per review, up to `max`. At
 the cap the node stops and the review waits on you, saying so. The review page's
 **after publication** lane shows the published head, each check's state, the count and
@@ -1550,7 +1526,7 @@ reviewer. Under `manual`, none starts on its own and the review says so; start o
 with **Start reviewer** on the review page. The trigger can be set with no model
 bound, but then neither starts a reviewer, and the settings row and the review page
 say so. The review page's status line, under its title, shows the checks, the
-reviewer's verdict or the control that starts one, the task and who submitted it,
+reviewer's verdict or the control that starts one, who submitted it,
 each only when it has something to say and each opening to its detail; the verdict
 card below it names the model, and whether it started on submission or by you. The
 header names the review and its short id (the first 8 hex digits, as agents write it
@@ -1576,7 +1552,7 @@ A review session never decides. It ends by giving one `review_verdict`, approve 
 request changes with a summary and findings, and what it rests on (`ran_checks`,
 `cited_evidence` or `diff_only`), which is shown on the review card;
 only your decision publishes or sends the work back. Its tools read and run, never
-publish: `recall`, `work_list`, `work_show`,
+publish: `recall`,
 `service_start`, `service_status`, `show_work`, `stash_get`, `stash_put`, and
 `review_verdict`. Where the
 change it reviews is already open on the forge, it can also turn that change
@@ -1711,14 +1687,13 @@ paused, and the session suspended; asking the session again brings the sandbox b
 and starts its harness again in it on the same conversation, and the cap still runs
 from the original pause.
 
-A session ends on its own when the change it published merges, with a task or without
-one: *Ended · merged* (`merged`), once its turn is over if one is running. Work carried
+A session ends on its own when the change it published merges:
+*Ended · merged* (`merged`), once its turn is over if one is running. Work carried
 on in a new session (**Continue**) counts as one piece of work, so the last session of it
 is the one that ends. It is kept while it waits on something, or while another review it
-submitted is undecided or has its change open. A merge that closes the task ends the
-session holding it whatever else is open.
+submitted is undecided or has its change open.
 
-A suspended session with no task also ends when its changes were all closed on the forge
+A suspended session also ends when its changes were all closed on the forge
 without merging: *Ended · change landed* (`change_landed`), as soon as the node sees it
 or on its next sweep (every 15 seconds). One whose change is still open stays suspended,
 since review feedback on the change brings it back. **End** on a suspended session's page

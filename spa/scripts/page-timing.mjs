@@ -44,8 +44,8 @@ const runs = Math.max(1, Number(flag('runs', '3')))
 const json = flag('json', null)
 const dist = flag('dist', null) && resolve(flag('dist', null))
 const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png' }
-const LISTS = ['/', '/reviews', '/sessions', '/tasks', '/memories', '/schedules', '/plugins', '/usage', '/settings']
-const DETAILS = [/^\/reviews\/[^/?#]+$/, /^\/sessions\/[^/?#]+$/, /^\/tasks\/[^/?#]+$/]
+const LISTS = ['/', '/reviews', '/sessions', '/memories', '/schedules', '/plugins', '/usage', '/settings']
+const DETAILS = [/^\/reviews\/[^/?#]+$/, /^\/sessions\/[^/?#]+$/]
 const QUIET_MS = 750
 const LIMIT_MS = 30_000
 

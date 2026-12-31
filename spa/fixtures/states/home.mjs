@@ -227,8 +227,6 @@ const permission = (o = {}) => ({
     channel: 'personal',
     phase: 'execute',
     branch: 'feat/rate-limits',
-    work_item_id: 'wi-2',
-    work_item_title: 'Rate-limit the public API per token',
     session_state: 'waiting_on_you',
   },
   ...o,
@@ -657,6 +655,25 @@ const holdToward = (dx, dy) => async (page) => {
   await page.mouse.down()
   await page.mouse.move(x + dx, y + dy, { steps: 8 })
 }
+// A repository devcontainer the node would refuse to prepare, beside three it passes over.
+const PREP_BLOCKED = {
+  repo: '/home/op/src/orbit',
+  image: 'mcr.microsoft.com/devcontainers/rust:1-bookworm',
+  image_source: 'repository devcontainer',
+  devcontainer_image: 'mcr.microsoft.com/devcontainers/rust:1-bookworm',
+  lockfiles: ['Cargo.lock', 'package-lock.json'],
+  install: 'cargo fetch --locked',
+  prepare: [],
+  egress: [],
+  incompatible: [
+    { source: '.devcontainer/devcontainer.json', item: 'image', reason: 'mcr.microsoft.com/devcontainers/rust:1-bookworm is neither pinned to a digest nor in the node\'s approved images', instead: 'the image by digest (`name@sha256:…`), or the [[repo]] entry\'s `image`', blocking: true },
+    { source: '.devcontainer/devcontainer.json', item: 'postCreateCommand', reason: 'is a setup hook the repository controls; the node does not run it', instead: "a command in the [[repo]] entry's `prepare`, which runs in the check image with only `egress` reachable", blocking: false },
+    { source: '.devcontainer/devcontainer.json', item: 'mounts', reason: 'asks for host paths in the container; the node mounts only the workspace and its cache', instead: null, blocking: false },
+    { source: 'package.json', item: 'scripts.postinstall', reason: 'runs during install; preparation installs with scripts off, so it does not run', instead: "a command in the [[repo]] entry's `prepare`, if the project needs it", blocking: false },
+  ],
+  ready: false,
+}
+
 const leftMark = () => localStorage.setItem('tracon-mark-side', 'left')
 
 export default [
@@ -713,7 +730,7 @@ export default [
         ]),
         created_ms: -300000,
         expires_ms: 7 * 24 * 3600000,
-        intent: { channel: '@mesh', phase: null, branch: null, work_item_id: null, work_item_title: null, session_state: null },
+        intent: { channel: '@mesh', phase: null, branch: null, session_state: null },
         raw_input: JSON.stringify({
           tool: 'mesh_unlisted_member',
           approval_id: 'mesh-card-1',
@@ -744,7 +761,7 @@ export default [
         ]),
         created_ms: -60000,
         expires_ms: 510000,
-        intent: { channel: '@mesh', phase: null, branch: null, work_item_id: null, work_item_title: null, session_state: null },
+        intent: { channel: '@mesh', phase: null, branch: null, session_state: null },
         raw_input: JSON.stringify({
           tool: 'mesh_admit',
           approval_id: 'mesh-card-2',
@@ -791,7 +808,7 @@ export default [
         ),
         created_ms: -240000,
         expires_ms: 540000,
-        intent: { channel: '@mesh', phase: null, branch: null, work_item_id: null, work_item_title: null, session_state: null },
+        intent: { channel: '@mesh', phase: null, branch: null, session_state: null },
         raw_input: JSON.stringify({ tool, approval_id: tool === 'device_sign_in' ? 'device-card-1' : 'device-card-2', arguments: args }),
         ...o,
       })
@@ -1485,7 +1502,7 @@ export default [
       '/api/queue': queue({
         waiting: [
           permission({ id: 'perm-exp', title: 'Bash: cargo build --release', raw_input: JSON.stringify({ command: 'cargo build --release' }), created_ms: -1500000, expires_ms: -300000 }),
-          permission({ id: 'perm-peer', node_id: PEER, session_id: 's-plan', title: 'Edit: src/gateway.rs', kind: 'edit', raw_input: JSON.stringify({ path: 'src/gateway.rs' }), intent: { channel: 'work', phase: 'execute', branch: 'feat/queue-metrics', work_item_id: 'wi-6', work_item_title: 'Queue metrics per channel', session_state: 'running' } }),
+          permission({ id: 'perm-peer', node_id: PEER, session_id: 's-plan', title: 'Edit: src/gateway.rs', kind: 'edit', raw_input: JSON.stringify({ path: 'src/gateway.rs' }), intent: { channel: 'work', phase: 'execute', branch: 'feat/queue-metrics', session_state: 'running' } }),
         ],
         reviews: [
           review({ id: 'rev-3', node_id: SELF, channel: 'personal', state: 'revising', title: 'Rate-limit the public API per token', verdict_reason: 'Add a test for the burst case', created_ms: -2400000 }),
@@ -1829,7 +1846,7 @@ export default [
           permission({
             title: 'Bash: ./scripts/regenerate-fixtures-for-every-supported-database-engine-and-locale-combination.sh --all --verbose',
             raw_input: JSON.stringify({ command: './scripts/regenerate-fixtures-for-every-supported-database-engine-and-locale-combination.sh --all --verbose' }),
-            intent: { channel: 'personal', phase: 'execute', branch: LONG_BRANCH, work_item_id: 'wi-2', work_item_title: 'Replace the per-IP token bucket with a per-credential sliding window limiter, and backfill the metrics', session_state: 'running' },
+            intent: { channel: 'personal', phase: 'execute', branch: LONG_BRANCH, session_state: 'running' },
           }),
         ],
         reviews: [
@@ -2073,6 +2090,42 @@ export default [
     api: base(),
     act: async (page) => {
       await page.locator('.cmp [data-seg="repo"]').click()
+    },
+  },
+  {
+    id: 'home-preparation-incompatible',
+    area: 'home',
+    route: '/',
+    title: 'Composer: preparation would refuse the devcontainer',
+    since: '#388',
+    note: 'The repository popover: the preparation line, each incompatibility with where its work belongs. Start is disabled, described by the preparation banner.',
+    api: base({ '/api/preparation': PREP_BLOCKED }),
+    act: async (page) => {
+      await page.locator('.cmp [data-seg="repo"]').click()
+      await page.locator('.prep details').first().waitFor()
+      await page.$$eval('.prep details', (els) => els.forEach((e) => (e.open = true)))
+    },
+  },
+  {
+    id: 'home-preparation-blocked-closed',
+    area: 'home',
+    route: '/',
+    title: 'Composer: preparation would refuse, no popover open',
+    note: 'The first thing that would stop preparation is a red line at the top of the box, with a link that opens the repository popover.',
+    api: base({ '/api/preparation': PREP_BLOCKED }),
+    act: async (page) => page.locator('.cbanner-wrap').waitFor(),
+  },
+  {
+    id: 'home-composer-plan-first',
+    area: 'home',
+    route: '/',
+    title: 'Composer: plan first',
+    note: 'The mode popover with plan first chosen; the prompt asks what the plan should cover and the button reads "Plan it".',
+    api: base(),
+    act: async (page) => {
+      await page.locator('.cmp [data-seg="mode"]').click()
+      await page.locator('[data-pop="mode"] .opt').nth(1).click()
+      await page.locator('.cmp [data-seg="mode"]').click()
     },
   },
   {

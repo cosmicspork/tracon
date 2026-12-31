@@ -144,8 +144,6 @@ pub struct NewSession {
     /// `branch` the forge already has is continued and this is not read.
     #[serde(default)]
     pub base: Option<String>,
-    #[serde(default)]
-    pub work_item_id: Option<String>,
     /// Empty resolves deterministically from the channel phase binding, then
     /// the owner node's offered catalogue. The resolved value is persisted
     /// before the harness starts.
@@ -154,17 +152,16 @@ pub struct NewSession {
     #[serde(default)]
     pub budget_tokens: Option<i64>,
     /// The first unstructured prompt, queued only after the harness reaches
-    /// `running`. Structured work-item and review sessions leave this absent
-    /// and are sent the node's kickoff instead.
+    /// `running`. A review session leaves this absent and is sent the node's
+    /// kickoff instead.
     #[serde(default)]
     pub initial_prompt: Option<String>,
     /// The node to run on. Absent or this node: here. Another node: forwarded
     /// to it, which validates and starts the session.
     #[serde(default)]
     pub node_id: Option<String>,
-    /// Which phase of the item this session is. Plan and execute need an
-    /// item; execute needs the item's plan. Review sessions are spawned by
-    /// the node against a review.
+    /// Which phase of the work this session is. Review sessions are spawned
+    /// by the node against a review.
     #[serde(default)]
     pub phase: Phase,
     /// Review sessions only: the review to read, and the commit to check out
@@ -822,57 +819,18 @@ pub(crate) fn carried_note(carried: &[ReviewRow]) -> String {
     note
 }
 
-/// The first prompt of a session the node starts on structured work: what to
-/// do, in a sentence, with the details left to the orientation the harness was
-/// already given. `None` for a plain session, which has nothing to start on
-/// until the operator says what.
-fn kickoff(
-    phase: Phase,
-    item: Option<&tracon_sync::work::WorkItem>,
-    plan: Option<&crate::plans::Plan>,
-    review_id: Option<&str>,
-) -> Option<String> {
-    let named = |item: &tracon_sync::work::WorkItem| {
-        format!("**{}** (`{}`)", item.title, crate::names::task(&item.id))
-    };
-    match phase {
-        Phase::Plan => {
-            let item = item?;
-            Some(format!(
-                "Plan work item {}. It is described in your orientation. Read what you need, \
-                 then write the plan with `{}`.",
-                named(item),
-                crate::mcp::plan::WRITE,
-            ))
-        }
-        Phase::Execute => {
-            let item = item?;
-            let plan = match plan {
-                Some(_) => format!(
-                    "Follow its plan: your orientation carries it, and `{}` returns it whole.",
-                    crate::mcp::plan::READ
-                ),
-                None => "It is described in your orientation.".to_string(),
-            };
-            Some(format!(
-                "Carry out work item {}. {plan} Commit the work in the worktree and call \
-                 `submit_review` when it is ready.",
-                named(item),
-            ))
-        }
-        Phase::Review => {
-            let review = review_id?;
-            Some(format!(
-                "Review the change under review `{review}`. The requirements and the diff are \
-                 in your orientation. Your workspace holds the candidate's files, without its \
-                 Git history, and `{diff}` holds the whole diff. Where the change needs running, \
-                 show what you saw with `show_work`. Give your verdict with `review_verdict`.",
-                diff = crate::mcp::review::REVIEW_DIFF,
-            ))
-        }
-        // A coordinator is started with the operator's own words.
-        Phase::Coordinator => None,
-    }
+/// The first prompt of a review session: what to do, in a sentence, with the
+/// details left to the orientation the harness was already given. `None` for
+/// any other session, which has nothing to start on until someone says what.
+fn kickoff(phase: Phase, review_id: Option<&str>) -> Option<String> {
+    let review = review_id.filter(|_| phase == Phase::Review)?;
+    Some(format!(
+        "Review the change under review `{review}`. The requirements and the diff are \
+         in your orientation. Your workspace holds the candidate's files, without its \
+         Git history, and `{diff}` holds the whole diff. Where the change needs running, \
+         show what you saw with `show_work`. Give your verdict with `review_verdict`.",
+        diff = crate::mcp::review::REVIEW_DIFF,
+    ))
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -907,12 +865,6 @@ pub enum SessionError {
     UnknownChannel(String),
     #[error("channel {0} is archived: bring it back to start work on it again")]
     ChannelArchived(String),
-    #[error("task is not ready: {0}")]
-    NotReady(String),
-    #[error("task is already held by session {0}")]
-    InSession(String),
-    #[error("execute needs a plan: run a plan session for this task first ({0})")]
-    PlanRequired(String),
     #[error("channel is at its daily ceiling: {0}")]
     Ceiling(String),
     /// The session belongs to another node: `(node_id, channel)`.
@@ -1002,10 +954,9 @@ fn outcome_unknown(node: &str, request_id: Option<&str>) -> String {
     match request_id {
         Some(request_id) => format!(
             "node {node} did not answer in time, so it is not known whether it created the \
-             session: it may still. Check with `tracon work show <task>` (or the sessions \
-             list), or send the same create again with request_id {request_id}, which \
-             returns the session if one was made rather than making a second \
-             (`tracon work start` does this itself)"
+             session: it may still. Check the sessions list, or send the same create again \
+             with request_id {request_id}, which returns the session if one was made rather \
+             than making a second (`tracon session start` does this itself)"
         ),
         None => format!(
             "node {node} did not answer in time, so it is not known whether the command ran \
@@ -1385,7 +1336,7 @@ impl Manager {
     /// exhaustion ended.
     ///
     /// The harness process that held the conversation is gone, so this is a
-    /// new session: same channel, workspace, branch, work item,
+    /// new session: same channel, workspace, branch,
     /// model and harness, the lineage on the row, and a handoff note that says
     /// what was lost. Offered once per interrupted session; a second
     /// continuation of the same one is refused and names the first.
@@ -1586,7 +1537,6 @@ impl Manager {
             repo_path: old.repo_path.clone(),
             branch: Some(ctx.branch().to_string()),
             base: None,
-            work_item_id: old.work_item_id.clone(),
             model: model.unwrap_or_else(|| old.model.clone()),
             budget_tokens: Some(budget),
             initial_prompt: Some(note),
@@ -1753,20 +1703,6 @@ impl Manager {
         if !self.bindings(&row.channel)["archived"].is_null() {
             return Err(format!("its channel {} is archived", row.channel));
         }
-        // Closing the task ends its sessions; asking one again would run it
-        // on a task that is done.
-        if let Some(item_id) = row.work_item_id.as_deref().filter(|i| !i.trim().is_empty()) {
-            let closed = self
-                .store
-                .work_status(&row.channel, None)
-                .map_err(|e| e.to_string())?
-                .into_iter()
-                .find(|v| v.item.id == item_id)
-                .is_some_and(|v| matches!(v.readiness, tracon_sync::work::Readiness::Closed));
-            if closed {
-                return Err("its task is closed".into());
-            }
-        }
         // A conversation the harness was asked for and had no record of
         // stays gone; anything else that failed a reopening may not.
         if let Ok(Some(last)) = self
@@ -1786,13 +1722,10 @@ impl Manager {
             other.id != row.id
                 && other.node_id == self.node_id
                 && !SessionState::from_stored(&other.state).is_terminal()
-                && (workspace_of(other) == workspace
-                    || (row.work_item_id.is_some()
-                        && other.phase != Phase::Review.as_str()
-                        && other.work_item_id == row.work_item_id))
+                && workspace_of(other) == workspace
         }) {
             return Err(format!(
-                "{} is {} on its workspace or its task now",
+                "{} is {} on its workspace now",
                 crate::names::session(&other.id),
                 other.state.replace('_', " ")
             ));
@@ -1962,7 +1895,6 @@ impl Manager {
             repo_path: was.repo_path.clone(),
             branch: Some(was.branch.clone()),
             base: None,
-            work_item_id: was.work_item_id.clone(),
             model: was.model.clone(),
             budget_tokens: Some(was.budget_tokens),
             initial_prompt: message,
@@ -2311,8 +2243,8 @@ impl Manager {
     }
 
     /// End the suspended session `old` as continued by `new`. One that ended
-    /// some other way while `new` started (its item closed, or it was
-    /// stopped) is not carried on after all: `new` is stopped again and
+    /// some other way while `new` started (its change merged, or it
+    /// was stopped) is not carried on after all: `new` is stopped again and
     /// given back what it took over.
     pub(crate) async fn hand_over_suspended(
         &self,
@@ -2333,40 +2265,16 @@ impl Manager {
         )))
     }
 
-    /// A suspended session here whose item has closed ends with it. Closing
-    /// the item ends it at once (`item_closed`), but a close can miss it: one
-    /// sent while it was being suspended reached a supervisor that had
-    /// stopped reading, and one made on another node arrives as a replicated
-    /// change with nothing to end the session that holds it.
-    pub(crate) fn end_if_item_closed(&self, id: &str) -> bool {
-        let Ok(Some(row)) = self.store.get_session(id) else {
-            return false;
-        };
-        if row.node_id != self.node_id || row.state != SessionState::Suspended.as_str() {
-            return false;
-        }
-        let closed = row
-            .work_item_id
-            .as_deref()
-            .and_then(|item| self.store.work_get(item).ok().flatten())
-            .is_some_and(|item| item.state == tracon_sync::work::CLOSED);
-        closed
-            && self
-                .end_suspended(id, EndReason::ItemClose, json!({}))
-                .unwrap_or(false)
-    }
-
-    /// End `id` when it is suspended here with no work item, waits on
-    /// nothing, and every review of its work is done with ([`Self::landed`]).
+    /// End `id` when it is suspended here, waits on nothing, and every review
+    /// of its work is done with ([`Self::landed`]).
     /// A review whose change is still open keeps it, since feedback there
-    /// brings it back. `end_if_item_closed` covers a session with an item.
+    /// brings it back.
     pub(crate) fn end_if_reviews_landed(&self, id: &str) -> bool {
         let Ok(Some(row)) = self.store.get_session(id) else {
             return false;
         };
         if row.node_id != self.node_id
             || row.state != SessionState::Suspended.as_str()
-            || row.work_item_id.is_some()
             || !self.waits().open(id).is_empty()
         {
             return false;
@@ -2380,10 +2288,9 @@ impl Manager {
 
     /// The change a review of session `id` published was seen merged: the
     /// session carrying that work now (`id`, or the last one that continued
-    /// it) ends, once its turn is over when it is live, as it does when a
-    /// merge closes its item. It is kept while it waits on something, while
-    /// another review of the work is undecided or its change open, and while
-    /// it holds an item that is still open, which the item's own merge ends.
+    /// it) ends, once its turn is over when it is live. It is kept while it
+    /// waits on something, and while another review of the work is undecided
+    /// or its change open.
     pub(crate) async fn change_merged(&self, id: &str) {
         let Some(last) = self.continuations(id).pop() else {
             return;
@@ -2391,12 +2298,7 @@ impl Manager {
         if last.node_id != self.node_id || SessionState::from_stored(&last.state).is_terminal() {
             return;
         }
-        let holds_open_item = last
-            .work_item_id
-            .as_deref()
-            .and_then(|item| self.store.work_get(item).ok().flatten())
-            .is_some_and(|item| item.state != tracon_sync::work::CLOSED);
-        if holds_open_item || !self.waits().open(&last.id).is_empty() {
+        if !self.waits().open(&last.id).is_empty() {
             return;
         }
         let Some((EndReason::Merged, landed)) = self.landed(&last.id) else {
@@ -2493,8 +2395,7 @@ impl Manager {
             })
     }
 
-    /// `end_if_item_closed` and `end_if_reviews_landed` for every suspended
-    /// session here.
+    /// `end_if_reviews_landed` for every suspended session here.
     pub async fn end_closed_suspended(&self) {
         let Ok(rows) = self
             .store
@@ -2503,9 +2404,7 @@ impl Manager {
             return;
         };
         for row in rows.iter().filter(|row| row.node_id == self.node_id) {
-            if !self.end_if_item_closed(&row.id) {
-                self.end_if_reviews_landed(&row.id);
-            }
+            self.end_if_reviews_landed(&row.id);
         }
     }
 
@@ -3510,7 +3409,7 @@ impl Manager {
     /// caller cannot use a report ID to inject its narrative into an unrelated
     /// session's orientation.
     /// A coordinator works on no repository: it names none, nor a branch, a
-    /// base, a task or a review, and it starts from the operator's words.
+    /// base or a review, and it starts from the operator's words.
     /// The budget its sessions share is a coordinator's alone.
     fn validate_coordinator(spec: &NewSession) -> Result<(), SessionError> {
         if spec.phase != Phase::Coordinator {
@@ -3526,7 +3425,6 @@ impl Manager {
             (spec.branch.is_some(), "a branch"),
             (spec.base.is_some(), "a base"),
             (spec.base_sha.is_some(), "a base commit"),
-            (spec.work_item_id.is_some(), "a task"),
             (spec.review_id.is_some(), "a review"),
         ];
         if let Some((_, what)) = named.iter().find(|(named, _)| *named) {
@@ -3793,19 +3691,13 @@ impl Manager {
                 remote.repo_path =
                     crate::forge::forwarded_repo(&Config::state_dir(), remote.repo_path.trim());
             }
-            let work_item = match remote.work_item_id.as_deref() {
-                Some(id) => self
-                    .store
-                    .work_item_change(&self.node_id, &remote.channel, id)?,
-                None => None,
-            };
             let channel = remote.channel.clone();
             let sent = self
                 .forward(
                     node,
                     proto::frame::Command::Create {
                         spec: json!(remote),
-                        work_item,
+                        work_item: None,
                     },
                     false,
                 )
@@ -3940,89 +3832,13 @@ impl Manager {
             }
         }
 
-        // Work items and phase artifacts are an opt-in workflow. Plain
-        // workspace sessions use the execute harness mode without claiming an
-        // item, plan, or review lifecycle.
-        let mut held_item = None;
-        // The plan an execute session works from: that of the session it
-        // continues, or its item's.
-        let plan = match spec.phase {
-            Phase::Execute => crate::plans::find(
-                &self.store,
-                spec.continued_from.as_deref(),
-                spec.work_item_id.as_deref(),
-            )?,
-            _ => None,
-        };
-        if let Some(item_id) = spec
-            .work_item_id
-            .as_deref()
-            .filter(|i| !i.trim().is_empty())
-        {
-            let view = self
-                .store
-                .work_status(&spec.channel, None)?
-                .into_iter()
-                .find(|v| v.item.id == item_id)
-                .ok_or_else(|| {
-                    SessionError::NotReady(format!("no task {item_id} on {}", spec.channel))
-                })?;
-            match &view.readiness {
-                tracon_sync::work::Readiness::Ready => {}
-                tracon_sync::work::Readiness::Closed => {
-                    return Err(SessionError::NotReady("it is closed".into()))
-                }
-                tracon_sync::work::Readiness::Blocked { by } => {
-                    let by: Vec<String> = by
-                        .iter()
-                        .map(|b| match b {
-                            tracon_sync::work::Blocker::Open { id } => {
-                                format!("open {}", crate::names::task(id))
-                            }
-                            tracon_sync::work::Blocker::Unknown { id } => {
-                                format!("{} not seen here", crate::names::task(id))
-                            }
-                            tracon_sync::work::Blocker::Cycle => "a dependency cycle".into(),
-                        })
-                        .collect();
-                    return Err(SessionError::NotReady(format!(
-                        "blocked by {}",
-                        by.join(", ")
-                    )));
-                }
-            }
-            // A suspended session still holds its item; the session carrying
-            // it on takes the item over as the suspended one ends. A reviewer
-            // reads the item it reviews against and takes nothing: the session
-            // that submitted the change still holds it.
-            if let Some(holder) = view.session_id.filter(|holder| {
-                spec.phase != Phase::Review
-                    && spec.continued_from.as_deref() != Some(holder.as_str())
-            }) {
-                return Err(SessionError::InSession(holder));
-            }
-            let requires_plan = bindings["phases"]["execute"]["requires_plan"]
-                .as_bool()
-                .unwrap_or(true);
-            if spec.phase == Phase::Execute && requires_plan && plan.is_none() {
-                return Err(SessionError::PlanRequired(item_id.to_string()));
-            }
-            held_item = Some(view.item);
-        }
-        // Starting work is one action. A session the node starts on an item
-        // or a review is sent its kickoff as the first prompt, rather than
-        // sitting `running` until the operator thinks to type something. A
-        // caller's own first prompt (a plain session, a reopen's handoff)
-        // wins; the kickoff is not kept as a draft, because it is the node's
-        // words and not the operator's.
+        // A review session is sent its kickoff as the first prompt, rather
+        // than sitting `running` until the operator thinks to type something.
+        // A caller's own first prompt wins; the kickoff is not kept as a
+        // draft, because it is the node's words and not the operator's.
         let kickoff = match spec.initial_prompt.as_deref() {
             Some(prompt) if !prompt.trim().is_empty() => None,
-            _ => kickoff(
-                spec.phase,
-                held_item.as_ref(),
-                plan.as_ref(),
-                spec.review_id.as_deref(),
-            ),
+            _ => kickoff(spec.phase, spec.review_id.as_deref()),
         };
         // A new workspace starts from the node's own clone of a forge
         // repository, named by its identity, at the forge's default branch or
@@ -4105,21 +3921,6 @@ impl Manager {
             remote_url: remote,
             created_ms: now_ms(),
         });
-        // An item with no project takes the one its first session runs in,
-        // so a composed task is grouped with its repository from then on.
-        if let Some(item) = held_item.as_ref().filter(|i| i.project_id.is_none()) {
-            let _ = crate::corpus::work::update(
-                &self.store,
-                &self.bus,
-                &self.node_id,
-                &item.id,
-                crate::corpus::work::Patch {
-                    project_id: Some(Some(project_id.clone())),
-                    ..Default::default()
-                },
-                None,
-            );
-        }
         let id = uuid::Uuid::now_v7().to_string();
         let slug = id.split('-').next_back().unwrap_or("session").to_string();
         let branch = match spec.phase {
@@ -4139,7 +3940,7 @@ impl Manager {
             id: id.clone(),
             node_id: self.node_id.clone(),
             channel: spec.channel.clone(),
-            work_item_id: spec.work_item_id.clone(),
+            work_item_id: None,
             repo_path: spec
                 .workspace_id
                 .as_deref()
@@ -4212,8 +4013,7 @@ impl Manager {
             self.take_over_reviews(from, &id, &spec.told_reviews)
                 .await?;
         }
-        // A plain session has no work item to retain its first instruction.
-        // Keep it as a draft before asynchronous setup, and let on_prompt
+        // The first instruction is kept nowhere else yet. Keep it as a draft before asynchronous setup, and let on_prompt
         // clear it only after the supervisor accepts it.
         if let Some(prompt) = spec
             .initial_prompt
@@ -5372,20 +5172,10 @@ impl Manager {
                 .and_then(|s| s.project_id.clone())
                 .and_then(|pid| self.store.project_get(&pid).ok().flatten());
             let node = self.store.get_node(&self.node_id)?;
-            let item = spec
-                .work_item_id
-                .as_deref()
-                .and_then(|i| self.store.work_get(i).ok().flatten());
             let plan = match spec.phase {
-                Phase::Execute => {
-                    crate::plans::find(&self.store, Some(id), spec.work_item_id.as_deref())?
-                }
+                Phase::Execute => crate::plans::find(&self.store, id)?,
                 _ => None,
             };
-            let ready = self
-                .store
-                .work_ready(&spec.channel, project.as_ref().map(|p| p.id.as_str()))
-                .unwrap_or_default();
             let review = spec
                 .review_id
                 .as_deref()
@@ -5450,9 +5240,7 @@ impl Manager {
                     services: &services,
                     worktree: "/work",
                     phase: spec.phase.as_str(),
-                    item: item.as_ref(),
                     plan: plan.as_ref(),
-                    ready: &ready,
                     review: review
                         .as_ref()
                         .map(|row| crate::corpus::orientation::ReviewFacts {
@@ -5795,7 +5583,6 @@ impl Manager {
                 "model": spec.model, "model_source": model_source,
                 "harness": adapter.id(), "harness_source": harness_source,
                 "phase": spec.phase.as_str(),
-                "work_item_id": spec.work_item_id,
                 "policy_version": self.policy.read().version,
                 "harness_agent": compat.agent,
                 "harness_version": compat.version,
@@ -5904,8 +5691,8 @@ impl Manager {
             // Any record of its sandbox was written as the node stopped.
             crate::runner::reattach::unnote_image(&noted);
             live.lock().await.remove(&sid);
-            // A close sent while it was suspending was never read.
-            manager.end_if_item_closed(&sid);
+            // An end asked for while it was suspending was never read.
+            manager.end_if_reviews_landed(&sid);
             waits.forget(&sid);
             // The token dies with the session; a later call with it is refused.
             tokens.lock().await.remove(&sid);
@@ -6701,39 +6488,6 @@ impl Manager {
         for approval in &expired {
             self.approval_decided(approval, crate::store::approvals::EXPIRED)
                 .await;
-        }
-    }
-
-    /// The item a session holds was closed, by the operator or, `merged`, by
-    /// its change's merge: record it and end the session once its turn is
-    /// over. A suspended one here, which has no turn and no supervisor, ends
-    /// now. A session not live here (ended, or another node's) is left alone;
-    /// the close itself replicates, and the node that owns a suspended one
-    /// ends it there (`end_closed_suspended`).
-    pub async fn item_closed(&self, id: &str, summary: &str, merged: bool) {
-        self.record(NewEvent {
-            session_id: id.to_string(),
-            work_item_id: None,
-            kind: ek::WORK_CLOSED.into(),
-            ref_id: None,
-            payload: json!({ "summary": summary }),
-            at_ms: now_ms(),
-            mono_ms: 0,
-        });
-        if merged {
-            return self.end_merged(id, json!({})).await;
-        }
-        if self
-            .send(id, Command::EndAfterTurn(EndReason::ItemClose))
-            .await
-            .is_ok()
-        {
-            return;
-        }
-        if let Ok(Some(row)) = self.store.get_session(id) {
-            if row.node_id == self.node_id && row.state == SessionState::Suspended.as_str() {
-                let _ = self.end_suspended(id, EndReason::ItemClose, json!({}));
-            }
         }
     }
 
@@ -8490,48 +8244,14 @@ impl crate::review::checks::Cancel for Stopping<'_> {
 mod tests {
     use super::*;
 
-    fn item() -> tracon_sync::work::WorkItem {
-        tracon_sync::work::WorkItem {
-            id: "0123456789abcdef".into(),
-            channel: "personal".into(),
-            project_id: None,
-            title: "Add the ledger".into(),
-            body: String::new(),
-            state: "open".into(),
-            priority: 0,
-            deps: vec![],
-            discovered_from: None,
-            discovered_by_session: None,
-            discovered_by_lane: None,
-            origin_plugin: None,
-            origin_ref: None,
-            phase_plan_slug: None,
-            closed_by_session: None,
-            created_ms: 0,
-            updated_ms: 0,
-            ..Default::default()
-        }
-    }
-
     #[test]
     fn a_plain_session_has_no_kickoff() {
-        assert_eq!(kickoff(Phase::Execute, None, None, None), None);
-    }
-
-    #[test]
-    fn an_execute_session_without_a_plan_starts_on_the_item_alone() {
-        let text = kickoff(Phase::Execute, Some(&item()), None, None).unwrap();
-        let name = crate::names::task("0123456789abcdef");
-        assert!(
-            text.contains(&format!("**Add the ledger** (`{name}`)")),
-            "{text}"
-        );
-        assert!(!text.contains("plan"), "{text}");
+        assert_eq!(kickoff(Phase::Execute, None), None);
     }
 
     #[test]
     fn a_review_session_is_told_which_review_and_how_to_answer() {
-        let text = kickoff(Phase::Review, None, None, Some("r-1")).unwrap();
+        let text = kickoff(Phase::Review, Some("r-1")).unwrap();
         assert!(text.contains("`r-1`"), "{text}");
         assert!(text.contains("`review_verdict`"), "{text}");
         // The workspace is the candidate's files, not a checkout.

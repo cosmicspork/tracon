@@ -1,6 +1,6 @@
 //! How a piece of work goes on and ends, and what it is linked to: Continue
-//! from an ended attempt's workspace, Close on a task, a merged change
-//! closing its task, and the links of a session or a task.
+//! from an ended attempt's workspace, a merged change ending its session,
+//! the links of a session, and what an older release's tasks still give.
 
 #[path = "support/mod.rs"]
 mod support;
@@ -9,8 +9,9 @@ use axum::http::StatusCode;
 use serde_json::{json, Value};
 use support::harness::{harness, Harness};
 use support::http::call;
-use support::rows::{review_row, session_row};
+use support::rows::{review_row, session_row, stored_task};
 use tracon::store::session_plan::SessionPlanRow;
+use tracon::store::tasks::StoredTask;
 use tracon::store::{now_ms, NewEvent, SessionRow};
 
 fn ended(id: &str, at: i64, end: &str, from: Option<&str>) -> SessionRow {
@@ -23,32 +24,14 @@ fn ended(id: &str, at: i64, end: &str, from: Option<&str>) -> SessionRow {
     r
 }
 
-fn new_item(h: &Harness, title: &str, deps: Vec<String>) -> tracon_sync::work::WorkItem {
-    tracon::corpus::work::create(
-        &h.store,
-        &h.bus,
-        "n1",
-        tracon::corpus::work::NewWork {
-            channel: "personal".into(),
-            project_id: None,
-            title: title.into(),
-            body: "why it matters".into(),
-            deps,
-            priority: 0,
-            discovered_from: None,
-            discovered_by_session: None,
-            discovered_by_lane: None,
-            origin_plugin: None,
-            origin_ref: None,
-        },
-    )
-    .unwrap()
+fn task(h: &Harness, title: &str) -> StoredTask {
+    stored_task(&h.store, "personal", title, "why it matters")
 }
 
 /// What a plan session of an older release left behind: the plan as a
 /// document its item points at. Nothing writes one now; it is still read.
 fn write_plan(h: &Harness, item: &str) -> String {
-    let slug = tracon::corpus::work::plan_slug(item);
+    let slug = format!("plan-{}", &item[..12]);
     support::rows::stored_document(
         &h.store,
         "personal",
@@ -103,7 +86,7 @@ async fn a_plain_lineage_links_its_sessions_and_branch() {
         )
         .await;
         assert_eq!(st, StatusCode::OK, "{v}");
-        assert_eq!(v["task"], Value::Null);
+        assert!(v.get("task").is_none(), "{v}");
         let ids: Vec<_> = v["sessions"]
             .as_array()
             .unwrap()
@@ -119,38 +102,25 @@ async fn a_plain_lineage_links_its_sessions_and_branch() {
     assert_eq!(st, StatusCode::NOT_FOUND);
 }
 
-/// A task's links name it, its plan document once written, and every session
-/// that held it; a session of the task links the same.
+/// The plan an older release wrote as its task's document is still found from
+/// a session of that task; the session's own plan counts over it.
 #[tokio::test]
-async fn a_tasks_links_name_its_plan_and_sessions() {
+async fn a_sessions_links_find_the_plan_of_an_older_releases_task() {
     let h = harness().await;
-    let item = new_item(&h, "Lay the schema", vec![]);
+    let item = task(&h, "Lay the schema");
     let mut planned = ended("p", 1, "phase_done", None);
     planned.phase = "plan".into();
     planned.work_item_id = Some(item.id.clone());
     h.store.insert_session(&planned).unwrap();
-    let (_, v) = call(
-        &h.operator,
-        "GET",
-        &format!("/api/work/{}/links", item.id),
-        None,
-    )
-    .await;
-    assert_eq!(v["task"]["id"], item.id.as_str(), "{v}");
-    assert_eq!(v["task"]["title"], "Lay the schema");
+    let (_, v) = call(&h.operator, "GET", "/api/sessions/p/links", None).await;
     assert_eq!(v["plan"], Value::Null, "no plan document yet");
     let slug = write_plan(&h, &item.id);
-    for uri in [
-        format!("/api/work/{}/links", item.id),
-        "/api/sessions/p/links".to_string(),
-    ] {
-        let (st, v) = call(&h.operator, "GET", &uri, None).await;
-        assert_eq!(st, StatusCode::OK, "{v}");
-        assert_eq!(v["plan"]["slug"], slug.as_str(), "{v}");
-        assert_eq!(v["plan"]["session"], Value::Null, "{v}");
-        assert_eq!(v["sessions"][0]["id"], "p");
-        assert_eq!(v["sessions"][0]["phase"], "plan");
-    }
+    let (st, v) = call(&h.operator, "GET", "/api/sessions/p/links", None).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["plan"]["slug"], slug.as_str(), "{v}");
+    assert_eq!(v["plan"]["session"], Value::Null, "{v}");
+    assert_eq!(v["sessions"][0]["id"], "p");
+    assert_eq!(v["sessions"][0]["phase"], "plan");
     // The session's own plan is the one that counts once it has one.
     session_plan(&h, "p", "Add the table.");
     let (_, v) = call(&h.operator, "GET", "/api/sessions/p/links", None).await;
@@ -160,8 +130,6 @@ async fn a_tasks_links_name_its_plan_and_sessions() {
         v["plan"]["hash"],
         tracon::corpus::hash_body("Add the table.")
     );
-    let (st, _) = call(&h.operator, "GET", "/api/work/nope/links", None).await;
-    assert_eq!(st, StatusCode::NOT_FOUND);
 }
 
 /// The continuation view, acceptance and abandon are gone: their routes
@@ -169,30 +137,23 @@ async fn a_tasks_links_name_its_plan_and_sessions() {
 #[tokio::test]
 async fn the_continuation_view_acceptance_and_abandon_are_gone() {
     let h = harness().await;
-    let item = new_item(&h, "Lay the schema", vec![]);
     h.store
         .insert_session(&ended("a", 1, "killed_user", None))
         .unwrap();
     for (method, uri, body) in [
-        ("GET", format!("/api/work/{}/continuation", item.id), None),
-        ("GET", "/api/sessions/a/continuation".to_string(), None),
+        ("GET", "/api/sessions/a/continuation", None),
         (
             "POST",
-            format!("/api/work/{}/accept", item.id),
-            Some(json!({})),
-        ),
-        (
-            "POST",
-            "/api/continuation/abandon".to_string(),
+            "/api/continuation/abandon",
             Some(json!({ "session_id": "a" })),
         ),
         (
             "POST",
-            "/api/continuation/continue".to_string(),
+            "/api/continuation/continue",
             Some(json!({ "session_id": "a" })),
         ),
     ] {
-        let (st, v) = call(&h.operator, method, &uri, body).await;
+        let (st, v) = call(&h.operator, method, uri, body).await;
         assert_eq!(st, StatusCode::NOT_FOUND, "{method} {uri}: {v}");
     }
 }
@@ -232,38 +193,6 @@ async fn continuing_carries_the_work_on_once() {
     assert_eq!(st, StatusCode::CONFLICT, "{v}");
 }
 
-/// Close closes the task whatever its state, and ends the suspended session
-/// holding it. Closing it again is refused.
-#[tokio::test]
-async fn closing_a_task_ends_the_session_holding_it() {
-    let h = harness().await;
-    let item = new_item(&h, "Fix the invoices", vec![]);
-    let mut s = session_row("s", "n1", "personal");
-    s.state = "suspended".into();
-    s.work_item_id = Some(item.id.clone());
-    h.store.insert_session(&s).unwrap();
-    let (st, v) = call(
-        &h.operator,
-        "POST",
-        &format!("/api/work/{}/close", item.id),
-        None,
-    )
-    .await;
-    assert_eq!(st, StatusCode::OK, "{v}");
-    assert_eq!(v["state"], "closed");
-    let s = h.store.get_session("s").unwrap().unwrap();
-    assert_eq!(s.state, "closed");
-    assert_eq!(s.end_reason.as_deref(), Some("item_close"));
-    let (st, v) = call(
-        &h.operator,
-        "POST",
-        &format!("/api/work/{}/close", item.id),
-        None,
-    )
-    .await;
-    assert_eq!(st, StatusCode::CONFLICT, "{v}");
-}
-
 /// Continuing after a plan session that wrote its plan executes the plan in
 /// that session's workspace; a plan session cut off before it finished goes
 /// on planning.
@@ -271,7 +200,7 @@ async fn closing_a_task_ends_the_session_holding_it() {
 async fn continuing_a_written_plan_executes_it() {
     let h = harness().await;
     ready(&h).await;
-    let item = new_item(&h, "Lay the schema", vec![]);
+    let item = task(&h, "Lay the schema");
     let slug = write_plan(&h, &item.id);
     let mut planned = ended("p", 1, "phase_done", None);
     planned.phase = "plan".into();
@@ -283,19 +212,19 @@ async fn continuing_a_written_plan_executes_it() {
     assert_eq!(row["phase"], "execute");
     assert_eq!(row["continued_from"], "p");
     assert_eq!(row["repo_path"], "workspace://p");
-    assert_eq!(row["work_item_id"], item.id.as_str());
+    assert_eq!(row["work_item_id"], Value::Null, "nothing holds a task now");
     let note = h
         .store
         .get_draft(row["id"].as_str().unwrap())
         .unwrap()
         .map(|(text, _)| text)
         .unwrap_or_default();
-    assert!(note.starts_with("Carry out work item"), "{note}");
+    assert!(note.starts_with("Carry out the plan session"), "{note}");
     assert!(note.contains("`plan_read` returns it whole"), "{note}");
     assert!(!note.contains(&slug), "{note}");
     assert!(note.contains("`submit_review`"), "{note}");
 
-    let other = new_item(&h, "Build the ledger", vec![]);
+    let other = task(&h, "Build the ledger");
     let mut cut = ended("q", 2, "node_restart", None);
     cut.phase = "plan".into();
     cut.work_item_id = Some(other.id.clone());
@@ -351,28 +280,6 @@ async fn a_plan_is_found_along_the_lineage_without_a_task() {
     assert_eq!(v["plan"]["session"], "e1", "{v}");
 }
 
-/// Execute on a task is refused while neither the lineage nor the task has a
-/// plan, and starts once a session of the task wrote one.
-#[tokio::test]
-async fn execute_on_a_task_is_refused_without_a_plan() {
-    let h = harness().await;
-    ready(&h).await;
-    let item = new_item(&h, "Lay the schema", vec![]);
-    let mut planned = ended("p", 1, "phase_done", None);
-    planned.phase = "plan".into();
-    planned.work_item_id = Some(item.id.clone());
-    h.store.insert_session(&planned).unwrap();
-    let start = json!({ "channel": "personal", "repo_path": "forge.invalid/o/r",
-                        "phase": "execute", "work_item_id": item.id, "model": "m/a" });
-    let (st, v) = call(&h.operator, "POST", "/api/sessions", Some(start.clone())).await;
-    assert!(st.is_client_error(), "{st} {v}");
-    assert!(v.to_string().contains("execute needs a plan"), "{v}");
-
-    session_plan(&h, "p", "Add the table.");
-    let (st, v) = call(&h.operator, "POST", "/api/sessions", Some(start)).await;
-    assert_eq!(st, StatusCode::CREATED, "{v}");
-}
-
 /// A review the operator sent back for changes outlives the attempt that
 /// submitted it: continuing that attempt, generically or by its written plan,
 /// hands the review to the new one and tells it the notes, that a patch came
@@ -382,7 +289,7 @@ async fn execute_on_a_task_is_refused_without_a_plan() {
 async fn continuing_an_attempt_hands_its_review_in_revision_to_the_next() {
     let h = harness().await;
     ready(&h).await;
-    let item = new_item(&h, "Lay the schema", vec![]);
+    let item = task(&h, "Lay the schema");
     write_plan(&h, &item.id);
     let mut planned = ended("p", 1, "phase_done", None);
     planned.phase = "plan".into();
@@ -423,7 +330,11 @@ async fn continuing_an_attempt_hands_its_review_in_revision_to_the_next() {
             .unwrap()
             .map(|(text, _)| text)
             .unwrap_or_default();
-        assert_eq!(note.starts_with("Carry out work item"), plan, "{note}");
+        assert_eq!(
+            note.starts_with("Carry out the plan session"),
+            plan,
+            "{note}"
+        );
         assert!(note.contains(&format!("`{review}`")), "{note}");
         assert!(
             note.contains(&format!("Rename the table in {review}.")),
@@ -509,7 +420,7 @@ async fn the_links_of_a_published_review_carry_its_request_and_forge_state() {
 async fn continuing_a_suspended_attempt_carries_it_on_and_ends_it() {
     let h = harness().await;
     ready(&h).await;
-    let item = new_item(&h, "Fix the invoices", vec![]);
+    let item = task(&h, "Fix the invoices");
     write_plan(&h, &item.id);
     let mut s = session_row("s", "n1", "personal");
     s.state = "suspended".into();
@@ -519,7 +430,7 @@ async fn continuing_a_suspended_attempt_carries_it_on_and_ends_it() {
     let (st, row) = call(&h.operator, "POST", "/api/sessions/s/continue", None).await;
     assert_eq!(st, StatusCode::CREATED, "{row}");
     assert_eq!(row["continued_from"], "s");
-    assert_eq!(row["work_item_id"], item.id.as_str());
+    assert_eq!(row["work_item_id"], Value::Null);
     let old = h.store.get_session("s").unwrap().unwrap();
     assert_eq!(old.state, "closed");
     assert_eq!(old.end_reason.as_deref(), Some("continued"));
@@ -531,7 +442,7 @@ async fn continuing_a_suspended_attempt_carries_it_on_and_ends_it() {
 async fn a_suspended_attempt_asked_to_continue_at_once_is_carried_on_once() {
     let h = harness().await;
     ready(&h).await;
-    let item = new_item(&h, "Fix the invoices", vec![]);
+    let item = task(&h, "Fix the invoices");
     write_plan(&h, &item.id);
     let mut s = session_row("s", "n1", "personal");
     s.state = "suspended".into();
@@ -581,55 +492,19 @@ async fn a_suspended_attempt_asked_to_continue_at_once_is_carried_on_once() {
     assert_eq!(old.end_reason.as_deref(), Some("continued"));
 }
 
-/// A suspended session whose item was closed elsewhere (the close arrived
-/// as a replicated change, with no `item_closed` here) ends on its own node
-/// rather than holding the closed item suspended. Another node's is left to
-/// that node, and one whose item is open stays suspended.
+/// A suspended session ends once every review it submitted had its change
+/// merged or closed, and is kept while one is still open. One an older
+/// release started on a task ends the same.
 #[tokio::test]
-async fn a_suspended_session_ends_when_its_item_closes_elsewhere() {
+async fn a_suspended_session_ends_when_its_changes_land() {
     let h = harness().await;
-    let closed = new_item(&h, "Fix the invoices", vec![]);
-    let open = new_item(&h, "Fix the receipts", vec![]);
-    h.store.ensure_peer_node("n2").unwrap();
-    for (id, node, item) in [
-        ("here", "n1", &closed),
-        ("peer", "n2", &closed),
-        ("open", "n1", &open),
-    ] {
-        let mut s = session_row(id, node, "personal");
-        s.state = "suspended".into();
-        s.work_item_id = Some(item.id.clone());
-        h.store.insert_session(&s).unwrap();
-    }
-    tracon::corpus::work::close(&h.store, &h.bus, "n2", &closed.id, None).unwrap();
-
-    h.manager.end_closed_suspended().await;
-    let here = h.store.get_session("here").unwrap().unwrap();
-    assert_eq!(here.state, "closed");
-    assert_eq!(here.end_reason.as_deref(), Some("item_close"));
-    assert_eq!(
-        h.store.get_session("peer").unwrap().unwrap().state,
-        "suspended"
-    );
-    assert_eq!(
-        h.store.get_session("open").unwrap().unwrap().state,
-        "suspended"
-    );
-}
-
-/// A suspended session with no item ends once every review it submitted
-/// had its change merged or closed, and is kept while one is still open, or
-/// while it has an item (that ends it at the item's close).
-#[tokio::test]
-async fn a_suspended_session_with_no_item_ends_when_its_changes_land() {
-    let h = harness().await;
-    let item = new_item(&h, "Fix the invoices", vec![]);
+    let item = task(&h, "Fix the invoices");
     let cases = [
         ("merged", Some("merged"), None, "closed"),
         ("unmerged", Some("closed"), None, "closed"),
         ("open", Some("open"), None, "suspended"),
         ("unfollowed", None, None, "suspended"),
-        ("tasked", Some("merged"), Some(item.id.clone()), "suspended"),
+        ("tasked", Some("merged"), Some(item.id.clone()), "closed"),
     ];
     for (i, (id, state, work_item, _)) in cases.iter().enumerate() {
         let mut s = session_row(id, "n1", "personal");
@@ -683,7 +558,7 @@ async fn a_suspended_session_with_no_item_ends_when_its_changes_land() {
         let row = h.store.get_session(id).unwrap().unwrap();
         assert_eq!(row.state, want, "{id}");
         let reason = match id {
-            "merged" => Some("merged"),
+            "merged" | "tasked" => Some("merged"),
             "unmerged" => Some("change_landed"),
             _ => None,
         };
@@ -761,15 +636,8 @@ async fn an_origin_is_an_https_page_kept_through_a_continuation() {
         let (st, v) = call(&h.operator, "POST", "/api/sessions", spec(bad)).await;
         assert_eq!(st, StatusCode::CONFLICT, "{bad}: {v}");
         assert!(v.to_string().contains("https address"), "{bad}: {v}");
-        let compose = json!({
-            "channel": "personal", "title": "Fix the invoices",
-            "repo_path": "forge.invalid/o/r", "model": "m/a", "origin": bad,
-        });
-        let (st, v) = call(&h.operator, "POST", "/api/compose", Some(compose)).await;
-        assert_eq!(st, StatusCode::CONFLICT, "{bad}: {v}");
     }
     assert!(h.store.list_sessions(None).unwrap().is_empty());
-    assert!(h.store.work_list("personal", None).unwrap().is_empty());
 
     let (st, row) = call(&h.operator, "POST", "/api/sessions", spec(page)).await;
     assert_eq!(st, StatusCode::CREATED, "{row}");
@@ -785,12 +653,11 @@ async fn an_origin_is_an_https_page_kept_through_a_continuation() {
     assert_eq!(next["origin"], page);
 }
 
-/// `tracon work export` reads the whole ledger from here: every channel,
+/// `tracon work export` reads every task an older release kept from here: every channel,
 /// closed items included, deleted ones not, each with its project, what it
 /// waits on, who holds it and what it published.
 #[tokio::test]
 async fn the_export_has_every_item_whole() {
-    use tracon::corpus::work;
     let h = harness().await;
     h.store
         .project_put(&tracon::store::corpus::ProjectRow {
@@ -801,38 +668,32 @@ async fn the_export_has_every_item_whole() {
             created_ms: now_ms(),
         })
         .unwrap();
-    let create = |channel: &str, title: &str, project: Option<&str>, deps: Vec<String>| {
-        work::create(
-            &h.store,
-            &h.bus,
-            "n1",
-            work::NewWork {
-                channel: channel.into(),
-                project_id: project.map(Into::into),
-                title: title.into(),
-                body: "line one\nline two".into(),
-                deps,
-                priority: 2,
-                discovered_from: None,
-                discovered_by_session: None,
-                discovered_by_lane: None,
-                origin_plugin: None,
-                origin_ref: None,
-            },
-        )
-        .unwrap()
+    let set = |id: &str, column: &str, value: &dyn rusqlite::ToSql| {
+        h.store
+            .conn()
+            .execute(
+                &format!("UPDATE work_item SET {column} = ?1 WHERE id = ?2"),
+                rusqlite::params![value, id],
+            )
+            .unwrap();
     };
-    let done = create("personal", "Done", None, vec![]);
-    let held = create("personal", "Held", Some("p1"), vec![done.id.clone()]);
-    let other = create("work", "Elsewhere", None, vec![]);
-    let gone = create("personal", "Gone", None, vec![]);
-    work::close(&h.store, &h.bus, "n1", &done.id, None).unwrap();
-    work::remove(&h.store, &h.bus, "n1", &gone.id).unwrap();
+    let create =
+        |channel: &str, title: &str| stored_task(&h.store, channel, title, "line one\nline two");
+    let done = create("personal", "Done");
+    let held = create("personal", "Held");
+    let other = create("work", "Elsewhere");
+    let gone = create("personal", "Gone");
+    set(&done.id, "state", &"closed");
+    set(&gone.id, "deleted", &1);
+    set(&held.id, "project_id", &"p1");
+    set(&held.id, "priority", &2);
+    set(&held.id, "deps_json", &json!([done.id]).to_string());
     let mut s = session_row("s1", "n1", "personal");
     s.work_item_id = Some(held.id.clone());
     h.store.insert_session(&s).unwrap();
     let url = "https://github.test/owner/invoices/pull/1";
-    work::record_published(&h.store, &h.bus, "n1", &held.id, url, "c1").unwrap();
+    set(&held.id, "change_url", &url);
+    set(&held.id, "change_state", &"published");
 
     let (st, v) = call(&h.operator, "GET", "/api/work/export", None).await;
     assert!(st.is_success(), "{st} {v}");

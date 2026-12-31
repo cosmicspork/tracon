@@ -1,21 +1,17 @@
 import { expect, test } from 'bun:test'
-import { localDate, nameLookup, redirect, screenFor, settingsCard, settingsSection, tasksSearch, tasksView, usageSearch, usageView, usageWindow } from './routes'
+import { localDate, nameLookup, redirect, screenFor, settingsCard, settingsSection, usageSearch, usageView, usageWindow } from './routes'
 
 test('old top-level addresses lead to where the screen moved', () => {
   expect(redirect('/metrics')).toBe('/usage')
-  expect(redirect('/work')).toBe('/tasks')
   expect(redirect('/nodes')).toBe('/settings#everywhere')
   // Shown work moved out from under Documents, which are gone with their screens.
   expect(redirect('/docs/personal/shown-1/preview')).toBe('/shown/personal/shown-1')
   expect(redirect('/docs/personal/guide-x')).toBeNull()
-  // Evidence is gone: a bookmark to it, or to one of its candidates, opens the tasks.
-  expect(redirect('/evidence')).toBe('/tasks')
-  expect(redirect('/evidence', '?candidate=abc%3Apersonal')).toBe('/tasks')
+  // Tasks, and Work and Evidence before them, moved to Workboard: a bookmark opens home.
+  for (const path of ['/tasks', '/tasks/wi-2', '/work', '/work/wi-2', '/evidence']) expect(redirect(path, '?x=1', '#deps')).toBe('/')
 })
 
 test('a task bookmarked under Work opens the same task', () => {
-  expect(redirect('/work/wi-2')).toBe('/tasks/wi-2')
-  expect(redirect('/work/wi-2', '?x=1', '#deps')).toBe('/tasks/wi-2?x=1#deps')
 })
 
 test('the query rides along; a Nodes hash gives way to the Everywhere section', () => {
@@ -24,7 +20,7 @@ test('the query rides along; a Nodes hash gives way to the Everywhere section', 
 })
 
 test('current addresses are left alone', () => {
-  for (const path of ['/', '/tasks', '/tasks/wi-2', '/usage', '/sessions', '/settings', '/nodes/enroll', '/work/a/b'])
+  for (const path of ['/', '/usage', '/sessions', '/settings', '/nodes/enroll'])
     expect(redirect(path)).toBeNull()
   for (const section of ['everywhere', 'channels', 'nodes', 'device']) expect(redirect('/settings', '', `#${section}`)).toBeNull()
 })
@@ -100,7 +96,6 @@ test('each address opens its screen, the first match winning', () => {
   expect(screenFor('/sessions')).toEqual({ name: 'sessions' })
   expect(screenFor('/sessions/s-1')).toEqual({ name: 'session', id: 's-1' })
   expect(screenFor('/reviews/r-1/files')).toEqual({ name: 'review', id: 'r-1' })
-  expect(screenFor('/tasks/wi-2')).toEqual({ name: 'task', id: 'wi-2' })
   expect(screenFor('/issue-drafts/x')).toEqual({ name: 'issue-draft', id: 'x' })
   expect(screenFor('/nodes/enroll')).toEqual({ name: 'enroll' })
   expect(screenFor('/shown/personal/shown-1')).toEqual({ name: 'shown-preview', channel: 'personal', slug: 'shown-1' })
@@ -131,19 +126,9 @@ test('a Settings anchor opens its section, and anything else Everywhere', () => 
   expect(redirect('/settings', '?node=abc', '#nodes/providers')).toBeNull()
 })
 
-test('the Tasks address carries the project tab and the search, and nothing that is the default', () => {
-  expect(tasksView('')).toEqual({ project: 'all', q: '' })
-  expect(tasksView('?project=p1&q=word%20machine')).toEqual({ project: 'p1', q: 'word machine' })
-  expect(tasksSearch({ project: 'all', q: '' })).toBe('')
-  expect(tasksSearch({ project: 'none', q: '  ' })).toBe('?project=none')
-  const view = { project: 'p1', q: 'word machine' }
-  expect(tasksView(tasksSearch(view))).toEqual(view)
-})
-
 test('a record address with a name in place of its id is looked up, then replaced by the id address', () => {
   const uuid = '019a9e5c-7f20-7a3b-8c1d-2e3f4a5b6c7d'
   expect(nameLookup(`/sessions/${uuid}`)).toBeNull()
-  expect(nameLookup(`/tasks/${'ab'.repeat(32)}`)).toBeNull()
   expect(nameLookup('/sessions')).toBeNull()
   expect(nameLookup('/shown/personal/shown-1')).toBeNull()
   const s = nameLookup('/sessions/session-loving-bubble-21', '?tab=log', '#authority')
@@ -154,5 +139,4 @@ test('a record address with a name in place of its id is looked up, then replace
   expect(r?.kind).toBe('review')
   expect(r?.q).toBe('Login flow')
   expect(nameLookup('/approvals/approval-quiet-otter-07')?.kind).toBe('approval')
-  expect(nameLookup('/tasks/0b0e29c4')?.kind).toBe('task')
 })

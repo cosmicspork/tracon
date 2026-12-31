@@ -664,7 +664,6 @@ async fn a_meshed_node_refuses_sessions_on_channels_without_keys() {
         repo_path: "/r".into(),
         branch: None,
         base: None,
-        work_item_id: None,
         model: "m".into(),
         budget_tokens: None,
         initial_prompt: None,

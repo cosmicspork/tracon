@@ -36,23 +36,18 @@ pub const NODE_METHODS: &[(&str, &str)] = &[
         "tools/call",
         "calls other plugins' tools, as itself, under policy",
     ),
-    (
-        "work/create",
-        "creates work items on its channel, as itself, under policy",
-    ),
-    (
-        "work/show",
-        "reads a work item on its channel, under policy",
-    ),
-    (
-        "work/list",
-        "lists the work items on its channel, under policy",
-    ),
-    (
-        "events/subscribe",
-        "follows changes to the work items it created, under policy",
-    ),
 ];
+
+/// Methods earlier releases answered and this one does not, each with where
+/// what it did is now. A manifest that names one still installs and runs, so
+/// a plugin's other methods keep working; a call to one is refused with this.
+pub const RETIRED_NODE_METHODS: &[(&str, &str)] = &[
+    ("work/create", TASKS_LEFT),
+    ("work/show", TASKS_LEFT),
+    ("work/list", TASKS_LEFT),
+    ("events/subscribe", TASKS_LEFT),
+];
+const TASKS_LEFT: &str = "no longer answered: the node keeps no tasks; Workboard does";
 
 /// Arguments the node appends to `export` itself.
 const EXPORT_ARGS: &[&str] = &["--data", "--out"];
@@ -700,7 +695,11 @@ impl Manifest {
         }
         let mut seen = BTreeSet::new();
         for method in &self.node_methods {
-            if !NODE_METHODS.iter().any(|(known, _)| known == method) {
+            if !NODE_METHODS
+                .iter()
+                .chain(RETIRED_NODE_METHODS)
+                .any(|(known, _)| known == method)
+            {
                 let known: Vec<&str> = NODE_METHODS.iter().map(|(m, _)| *m).collect();
                 return bad(
                     "node_methods",
@@ -879,6 +878,7 @@ impl Manifest {
         for method in &self.node_methods {
             let what = NODE_METHODS
                 .iter()
+                .chain(RETIRED_NODE_METHODS)
                 .find(|(m, _)| m == method)
                 .map_or("", |(_, what)| *what);
             out.push_str(&format!("- `{method}`: {what}\n"));

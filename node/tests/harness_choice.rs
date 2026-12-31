@@ -221,7 +221,6 @@ fn spec(model: &str, harness: Option<&str>) -> NewSession {
         repo_path: "/nonexistent/repo".into(),
         branch: None,
         base: None,
-        work_item_id: None,
         model: model.into(),
         budget_tokens: None,
         initial_prompt: None,
@@ -314,9 +313,9 @@ async fn the_picker_learns_which_harnesses_each_model_runs_on() {
     }
 }
 
-/// Planning through compose takes the Adjust panel's harness too.
+/// A plan session takes the Adjust panel's harness too.
 #[tokio::test]
-async fn compose_runs_on_the_harness_the_operator_chose() {
+async fn a_plan_session_runs_on_the_harness_the_operator_chose() {
     state::isolate();
     let node = node("native").await;
     let response = node
@@ -325,12 +324,12 @@ async fn compose_runs_on_the_harness_the_operator_chose() {
         .oneshot(
             Request::builder()
                 .method("POST")
-                .uri("/api/compose")
+                .uri("/api/sessions")
                 .header("content-type", "application/json")
                 .body(Body::from(
                     json!({
                         "channel": "personal",
-                        "title": "try it on Claude Code",
+                        "initial_prompt": "try it on Claude Code",
                         "repo_path": node.repo,
                         "phase": "plan",
                         "model": "anthropic-key/claude-x",
@@ -350,7 +349,7 @@ async fn compose_runs_on_the_harness_the_operator_chose() {
     )
     .unwrap();
     assert_eq!(status, StatusCode::CREATED, "{body}");
-    assert_eq!(body["session"]["harness_id"], "claude");
+    assert_eq!(body["harness_id"], "claude");
 }
 
 /// Each harness's probe gates the sessions on that harness, not the others.

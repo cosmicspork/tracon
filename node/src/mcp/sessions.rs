@@ -566,54 +566,15 @@ async fn start(
     let mut refused = Vec::new();
     for (i, s) in starts(args)?.into_iter().enumerate() {
         let phase = s.phase.unwrap_or_default();
-        // A plan writes its task first, as the composer does.
-        let item = if phase == Phase::Plan {
-            let title = s
-                .prompt
-                .lines()
-                .map(str::trim)
-                .find(|l| !l.is_empty())
-                .unwrap_or_default()
-                .chars()
-                .take(120)
-                .collect::<String>();
-            match crate::corpus::work::create(
-                manager.store(),
-                manager.bus(),
-                manager.node_id(),
-                crate::corpus::work::NewWork {
-                    channel: ctx.channel.clone(),
-                    project_id: None,
-                    title,
-                    body: s.prompt.clone(),
-                    deps: vec![],
-                    priority: manager.cfg().live().work.default_priority,
-                    discovered_from: None,
-                    discovered_by_session: who.session_id.clone(),
-                    discovered_by_lane: who.lane.clone(),
-                    origin_plugin: None,
-                    origin_ref: None,
-                },
-            ) {
-                Ok(item) => Some(item.id),
-                Err(e) => {
-                    refused.push(json!({ "index": i, "reason": e.to_string() }));
-                    continue;
-                }
-            }
-        } else {
-            None
-        };
         let spec = NewSession {
             origin: None,
             channel: ctx.channel.clone(),
             repo_path: s.repository.trim().to_string(),
             branch: s.branch.clone().filter(|b| !b.trim().is_empty()),
             base: s.base.clone().filter(|b| !b.trim().is_empty()),
-            work_item_id: item.clone(),
             model: s.model.clone().unwrap_or_default(),
             budget_tokens: s.budget_tokens,
-            initial_prompt: (phase != Phase::Plan).then(|| s.prompt.clone()),
+            initial_prompt: Some(s.prompt.clone()),
             node_id: s.node.clone().filter(|n| !n.trim().is_empty()),
             phase,
             review_id: None,
@@ -655,7 +616,6 @@ async fn start(
                     "node_id": row.node_id,
                     "state": row.state,
                     "phase": row.phase,
-                    "work_item_id": row.work_item_id,
                     "budget_tokens": row.budget_tokens,
                 }));
             }

@@ -122,11 +122,9 @@ pub struct ReviewRevisionRow {
     pub head_sha: String,
     /// Pinned excerpts adjacent to changed lines at submit time.
     pub context_json: String,
-    /// The linked work item's id, title, and body as they stood at submit
-    /// time, plus a hash of the title+body. The review screen must show
-    /// these, not the (mutable) work item read fresh — the item may have
-    /// been re-scoped since this revision was reviewed. `None` when no work
-    /// item was linked or for a legacy backfilled row.
+    /// The task the change was for, as an older release pinned it when the
+    /// revision was submitted: its id, title and body, and a hash of both.
+    /// `None` on every revision made since the node stopped keeping tasks.
     pub requirements_work_item_id: Option<String>,
     pub requirements_title: Option<String>,
     pub requirements_body: Option<String>,

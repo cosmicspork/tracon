@@ -63,6 +63,7 @@ pub enum EndReason {
     KilledUser,
     Budget,
     HarnessExit,
+    /// The task it was on closed. Only an older release's sessions end so.
     ItemClose,
     /// The phase's artifact landed (a plan was written, a review verdict
     /// given); the session has nothing more to do.
@@ -99,9 +100,9 @@ pub enum EndReason {
     /// left as they were, and its workspace is kept until gc.
     Moved,
     /// The change it published merged, and none of its work was still open:
-    /// the work is done, with a work item or without one.
+    /// the work is done.
     Merged,
-    /// A suspended session with no work item whose every change was closed
+    /// A suspended session whose every change was closed
     /// without merging, and that waited on nothing: nothing was left for it
     /// to do.
     ChangeLanded,
@@ -351,8 +352,7 @@ pub mod event_kind {
     pub const POLICY_ALLOWED: &str = "policy_allowed";
     pub const POLICY_DENIED: &str = "policy_denied";
     pub const ERROR: &str = "error";
-    /// The session's work item was closed (by the agent or the operator);
-    /// the session ends at the end of the turn.
+    /// The task the session was on was closed. Only an older release wrote it.
     pub const WORK_CLOSED: &str = "work_closed";
     /// The session's work moved to another node, whose import is confirmed
     /// (`to_session`, `to_node`, `transfer_id`). The session ends with
@@ -362,7 +362,7 @@ pub mod event_kind {
     /// `head_sha`, and `transfer_id` when it went to another node). The
     /// session carries on as it was.
     pub const FORKED: &str = "forked";
-    /// A plan session wrote its plan (`hash`, `body`, `work_item_id`). One an
+    /// A plan session wrote its plan (`hash`, `body`). One an
     /// older release recorded names the plan's document instead (`slug`).
     pub const PLAN_ARTIFACT: &str = "plan_artifact";
     /// The agent showed the operator its work (`id`, `title`, `format`,
@@ -489,7 +489,7 @@ pub mod event_kind {
     /// for a draft). What the review page says a draft is waiting on.
     pub const CHANGE_READY: &str = "change_ready";
     /// The operator abandoned the work this session was the latest attempt
-    /// at (`reason`, `summary`): its item closed, or its lineage put away.
+    /// at (`reason`, `summary`): its lineage was put away.
     pub const ABANDONED: &str = "abandoned";
 }
 

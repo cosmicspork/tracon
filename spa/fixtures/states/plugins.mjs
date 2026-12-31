@@ -36,7 +36,6 @@ const NODE_ID = '9f31c6a870d24b5e8c1f0a6d3e7b2905a4c8d1e6f0b3a7c2d5e8f1a4b7c0d3e
 const CUSTOM_NAV = JSON.stringify([
   { kind: 'builtin', id: 'home' },
   { kind: 'plugin', name: 'workboard' },
-  { kind: 'builtin', id: 'tasks' },
   { kind: 'builtin', id: 'sessions' },
   { kind: 'builtin', id: 'memories', hidden: true },
   { kind: 'builtin', id: 'plugins' },
