@@ -1102,17 +1102,14 @@ mod tests {
     /// what `$STUB` says.
     #[cfg(unix)]
     fn stub(dir: &Path, body: &str) -> String {
-        use std::os::unix::fs::PermissionsExt;
         let path = dir.join("buildctl");
-        std::fs::write(
+        crate::test_script::write(
             &path,
-            format!(
+            &format!(
                 "#!/bin/sh\nprintf '%s\\n' \"$@\" > {log}/argv\necho \"$DOCKER_CONFIG\" > {log}/docker_config\n{body}\n",
                 log = dir.display()
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         path.to_string_lossy().into_owned()
     }
 
