@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte'
   // The session transcript. Every row is one grid: the time since the session
   // started, an icon, what happened, and how long it took. The agent's own
   // words are in the sans face, everything the tools and the node did in the
@@ -37,6 +38,7 @@
   import { requestName } from '../lib/verdicts'
   import { shownEventLine } from '../lib/shown'
   import { callRow, callTarget, formatSpan, runMs, runRunning, transcript, type CallRow } from '../lib/transcript'
+  import { hiddenAtOpen, revealEarlier, turnCount, turnWindow } from '../lib/transcript-window'
   import { renderMessage } from '../lib/markdown'
   import { CALL_ICON, ICON } from '../lib/icons'
   import { spendOf, spendWords, statusTone, type Subagent } from '../lib/subagents'
@@ -99,6 +101,18 @@
   const entries = $derived(groupLog(events, toolProgress, toolOutput))
   const items = $derived(timeline(entries, events))
   const start = $derived(sessionStart(events))
+
+  // A long session opens on its latest turns. What is kept is how many turns
+  // are hidden, so the tail grows without hiding more, and what the operator
+  // has shown stays shown until the log is emptied for another session.
+  const turns = $derived(turnCount(items))
+  let hiddenTurns = $state<number | null>(null)
+  $effect(() => {
+    if (turns === 0) hiddenTurns = null
+    else if (hiddenTurns === null) hiddenTurns = hiddenAtOpen(turns)
+  })
+  const visible = $derived(turnWindow(items, hiddenTurns ?? hiddenAtOpen(turns)))
+  const nextEarlier = $derived(revealEarlier(visible.hidden).revealed)
   /** The phase the node's first prompt is for, as the session started on it. */
   const phase = $derived.by(() => {
     const p = events.find((e) => e.kind === 'session_started')?.payload.phase
@@ -197,9 +211,42 @@
     })
   }
 
-  function jump(target: string, ev: MouseEvent) {
+  /// What scrolls the log: the log itself where the layout bounds it, else
+  /// an ancestor that does, else the page.
+  function scroller(): HTMLElement | null {
+    for (let node = el; node; node = node.parentElement) {
+      const flow = getComputedStyle(node).overflowY
+      if ((flow === 'auto' || flow === 'scroll') && node.scrollHeight > node.clientHeight) return node
+    }
+    return null
+  }
+
+  /// Shows the next earlier turns, or all of them, and keeps the row that
+  /// was first on the page where it was: the new rows go in above it.
+  async function showEarlier(all = false) {
+    const first = el?.querySelector<HTMLElement>('.earlier + *') ?? null
+    const top = first?.getBoundingClientRect().top ?? 0
+    pinned = false
+    hiddenTurns = all ? 0 : revealEarlier(visible.hidden).hidden
+    await tick()
+    if (!first) return
+    const moved = first.getBoundingClientRect().top - top
+    if (!moved) return
+    const box = scroller()
+    if (box) box.scrollTop += moved
+    else window.scrollBy(0, moved)
+  }
+
+  async function jump(target: string, ev: MouseEvent) {
     ev.preventDefault()
-    const row = el?.querySelector<HTMLElement>(`#${CSS.escape(target)}`)
+    const find = () => el?.querySelector<HTMLElement>(`#${CSS.escape(target)}`)
+    let row = find()
+    // The outline lists every turn: one that is hidden is shown first.
+    if (!row && visible.hidden > 0) {
+      hiddenTurns = 0
+      await tick()
+      row = find()
+    }
     if (!row) return
     for (let d = row.parentElement?.closest('details'); d; d = d.parentElement?.closest('details')) d.open = true
     pinned = false
@@ -592,7 +639,17 @@
 
   <div class="body-wrap">
     <div class="log" bind:this={el} onscroll={onScroll}>
-      {#each items as item, i (item.type === 'turn' ? item.id : item.type === 'entry' ? (item.entry.event?.seq ?? `tools-${item.entry.tools?.[0]?.call.seq ?? i}`) : `${item.type}-${item.at_ms}-${i}`)}
+      {#if visible.hidden > 0}
+        <div class="earlier">
+          <span class="ln"></span>
+          <button type="button" onclick={() => showEarlier()}>show {nextEarlier} earlier {nextEarlier === 1 ? 'turn' : 'turns'}</button>
+          <span>· {visible.hidden} hidden</span>
+          {#if visible.hidden > nextEarlier}<button type="button" onclick={() => showEarlier(true)}>show all</button>{/if}
+          <span class="ln"></span>
+        </div>
+      {/if}
+      {#each visible.items as item, at_i (item.type === 'turn' ? item.id : item.type === 'entry' ? (item.entry.event?.seq ?? `tools-${item.entry.tools?.[0]?.call.seq ?? at_i + visible.offset}`) : `${item.type}-${item.at_ms}-${at_i + visible.offset}`)}
+        {@const i = at_i}
         {#if !shown(item)}
           <!-- Left out of this view. -->
         {:else if item.type === 'boot'}
@@ -749,7 +806,7 @@
             {#each tools.filter((t) => t.subagent || t.subagents?.length || t.result?.payload.status === 'failed' || t.result?.payload.status === 'error') as t (t.call.seq)}
               {@render callLine(callRow(t, root, tnow), at(t.call.at_ms))}
             {/each}
-          {:else if lone(tools, i, items)}
+          {:else if lone(tools, i, visible.items)}
             <!-- A lone call is its own line only once something has followed it:
                  the log's last run may still grow, and drawing its first call in
                  full only to fold it when the second arrives flashed every run. -->
@@ -1114,6 +1171,29 @@
     margin: 10px 0;
     font: 11.5px/1.6 var(--mono);
     color: var(--dim);
+  }
+  .earlier {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 4px 0 10px;
+    font: 11.5px/1.6 var(--mono);
+    color: var(--dim);
+  }
+  .earlier .ln {
+    flex: 1;
+    border-top: 1px dashed var(--rule);
+  }
+  .earlier button {
+    font: inherit;
+    color: var(--acc);
+    background: none;
+    border: 0;
+    padding: 6px 4px;
+    cursor: pointer;
+  }
+  .earlier button:hover {
+    text-decoration: underline;
   }
   .gap.waiting {
     color: var(--wait);
