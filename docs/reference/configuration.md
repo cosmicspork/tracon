@@ -736,8 +736,8 @@ timeout_secs = 900                  # the default for an entry that sets none
 # dependency_inputs = {}            # named identities of inputs a check depends on ("node" = "22.11");
                                     # changing one deliberately invalidates reuse of a check's result
 
-# [work]                            # `default_priority` and [[work.priority]] named the priorities of tasks,
-                                    # which left the node; they are ignored with a line in the log
+# `default_priority` and `priority` in a `work` table named the priorities of the node's own
+# tasks, which moved to Workboard; they are ignored with a line in the log.
 
 # [spend]                           # what infrastructure may cost: searches (`web_search`, each
                                     # at [search] usd_per_search) and sandboxes on billed runtimes
