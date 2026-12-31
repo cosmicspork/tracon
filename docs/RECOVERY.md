@@ -25,8 +25,7 @@ be rescued from a live harness:
 | | |
 |---|---|
 | the files | `tracon session download <id>` — a zip of a session's files, uncommitted ones included; `<id>` is the session's id, prefix or name, or an imported workspace's id |
-| the documents | `tracon doc export <dir>` — plain `<slug>.md`, archived ones under `archive/` |
-| an HTML document | Documents → download (the original file, or a ZIP of the bundle) |
+| the documents an older release stored | `tracon doc export <dir>` — plain `<slug>.md`, or `<slug>.html` for an HTML one's page, archived ones under `archive/` |
 | a candidate and its evidence | a session's export: a signed package, readable offline (below) |
 
 **With the node not running.** The workspace is a runtime-owned volume rather
@@ -421,9 +420,9 @@ identity, `tracon enroll` against the hub with a fresh invitation, and have the
 channels shared to the new node id. Credentials must be imported again —
 `credentials.sealed` cannot be opened by a different identity, by design. The
 corpus comes back on its own once the channel keys are there: every node keeps
-a replica, so documents, memories, and the ledger re-replicate from the hub.
-Sessions, candidates, and evidence do not — they are node-local, and `node.db`
-is the only copy.
+a replica, so memories and the ledger re-replicate from the hub.
+Sessions, candidates, evidence, and the documents an older release stored do not —
+they are node-local, and `node.db` is the only copy.
 
 The mesh's home keeps the hub's frames, members and claims under `home/` in the same
 state directory, so its backup covers the hub too: restore that directory with the rest

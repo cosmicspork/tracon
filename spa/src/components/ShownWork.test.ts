@@ -21,9 +21,9 @@ const here = fileURLToPath(new URL('.', import.meta.url))
 const harness = `
   <script>
     import ShownWork from ${JSON.stringify(`${here}ShownWork.svelte`)}
-    const { items, onReview } = window.shown
+    const { items, onReview, node } = window.shown
   </script>
-  <ShownWork {items} {onReview} />
+  <ShownWork {items} {onReview} {node} />
 `
 const entry = `
   import { mount } from 'svelte'
@@ -110,7 +110,7 @@ const items = [item('old', true, 'the earlier note'), item('new', false, 'the cu
 
 // The page is served from an address of its own, so the hash it opens at is
 // the router's, as it is when a link lands on the review.
-async function open(hash = '', onReview = true, shown: ShownWork[] = items): Promise<Page> {
+async function open(hash = '', onReview = true, shown: ShownWork[] = items, node = ''): Promise<Page> {
   const page = await browser!.newPage({ viewport: { width: 390, height: 844 } })
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(String(e)))
@@ -119,7 +119,7 @@ async function open(hash = '', onReview = true, shown: ShownWork[] = items): Pro
   const html =
     `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>${css}</style>` +
     `<body style="margin:0;padding:0 16px"><div id="app"></div>` +
-    `<script>window.shown = ${JSON.stringify({ items: shown, onReview })}</script><script type="module">${js}</script></body>`
+    `<script>window.shown = ${JSON.stringify({ items: shown, onReview, node })}</script><script type="module">${js}</script></body>`
   await page.route('http://tracon.test/**', (route) => route.fulfill({ contentType: 'text/html', body: html }))
   await page.goto(`http://tracon.test/${hash}`)
   await page.waitForSelector('article', { timeout: 3000 }).catch((e) => {
@@ -237,3 +237,14 @@ test.skipIf(!browser)('prose recorded before a capture was required folds to one
   expect(await row.getByText('what I tried', { exact: true }).isVisible()).toBe(false)
   await page.close()
 })
+
+test.skipIf(!browser)('a page shown on a peer is opened from that peer', async () => {
+  const link = async (node: string) => {
+    const page = await open('', true, [item('new', false, 'the current note')], node)
+    const href = await page.getAttribute('#shown-new .actions a', 'href')
+    await page.close()
+    return href
+  }
+  expect(await link('')).toMatch(/^\/shown\/[^?]+$/)
+  expect(await link('peer-b')).toMatch(/^\/shown\/.+\?node=peer-b$/)
+}, 20_000)

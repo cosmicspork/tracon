@@ -108,6 +108,8 @@ const KINDS: &[Kind] = &[
             "review_decision",
             "publication",
             "shown_work",
+            "shown_page",
+            "shown_file",
             "qa_deployment",
             "qa_browser_run",
             "qa_asset",
@@ -119,12 +121,12 @@ const KINDS: &[Kind] = &[
     },
     Kind {
         kind: "documents",
-        label: "Shown work and stored documents",
+        label: "Stored documents",
         unit: "document",
         tables: &["document", "document_bundle_file", "document_bundle_chunk"],
         dirs: &[],
         delete: None,
-        propagation: "Kept, read-only: the pages `show_work` stores, and the documents an older release wrote, which `tracon doc export` writes out as files.",
+        propagation: "This node only, and read-only: the documents an older release wrote. `tracon doc export` writes them out as files, and `tracon gc --documents --apply` then removes them.",
     },
     Kind {
         kind: "memories",

@@ -25,6 +25,7 @@ pub mod push;
 pub mod remote;
 pub mod schedules;
 pub mod settings;
+mod shown;
 mod spa;
 mod stream;
 pub mod strict;
@@ -176,6 +177,7 @@ pub fn router(state: AppState) -> Router {
             get(admin::storage_schedule).post(admin::storage),
         )
         .route("/api/maintenance/data", get(admin::data))
+        .route("/api/maintenance/documents", post(admin::stored_documents))
         .route(
             "/api/maintenance/service-volumes",
             get(admin::service_volumes),
@@ -285,10 +287,10 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/docs", get(api::list_docs))
         .route("/api/docs/{channel}/{slug}", get(api::get_doc))
-        .route(
-            "/api/shown/{channel}/{slug}/preview",
-            post(api::preview_shown),
-        )
+        .route("/api/shown/{channel}/{slug}/preview", post(shown::preview))
+        // A page as its owner gives it to a peer that opens it.
+        .route("/api/shown/{channel}/{slug}", get(shown::describe))
+        .route("/api/shown/{channel}/{slug}/{part}", get(shown::part))
         .route("/api/embed/reindex", post(api::reindex))
         .route(
             "/api/memories",

@@ -1,10 +1,10 @@
 //! What is left of the documents the node once kept: how a slug names its
 //! kind and title. Documents are kept by an MCP server the operator
 //! configures now; the ones stored here are read-only, for `tracon doc
-//! export` and a plan an older release wrote, and `show_work` still stores
-//! its bundles as `shown-<id>` documents.
+//! export` and a plan an older release wrote.
 
-/// The kind of the documents `show_work` stores its pages and files in.
+/// How the slug of a page `show_work` stores starts (`store::shown_pages`).
+/// Older releases kept those as documents of this kind.
 pub const SHOWN: &str = "shown";
 
 /// The kind of a plan (`corpus::work::plan_slug`).

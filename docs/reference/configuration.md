@@ -1105,7 +1105,9 @@ read, with a line in the log, and lose to the new ones where both are set. The r
 `[docs]` (`export_dir`, `export_channel`, `export_every_secs`) and `[[docs.kind]]`
 configured the documents the node used to keep: they are ignored, with a line in the log
 naming each. `tracon doc export <dir>` writes out the documents an older release stored,
-Markdown and HTML.
+Markdown and HTML, and `tracon gc --documents --apply` then removes them. They stay on the
+node that holds them: documents no longer replicate, so export from a node that has them
+all before removing any.
 
 The node no longer has document tools, a Documents screen or `/api/docs` writes. Where
 documents are kept by a service registered as an `[[mcp_server]]`, such as share, agents

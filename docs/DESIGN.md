@@ -83,7 +83,6 @@ cannot act.
 | Enroll a new node (invite + fingerprint confirm) | yes | no | yes |
 | Review the nightly memory batch | yes | no | yes |
 | Browse work; follow `discovered-from` | yes | no | yes |
-| Read and edit documents | yes | no | read |
 | See cost per channel against the ceiling | yes | no | yes |
 | Administer a node: change any `node.toml` key, a passkey confirming each save away from it | yes | no | yes |
 

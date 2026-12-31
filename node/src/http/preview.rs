@@ -26,9 +26,8 @@ pub const PREVIEW_CSP: &str = "default-src 'none'; script-src 'self' 'unsafe-inl
 
 #[derive(Debug, Clone)]
 pub struct PreviewBinding {
-    pub channel: String,
-    pub document_id: String,
-    pub document_hash: String,
+    /// A stored page (`store::shown_pages`), which never changes.
+    pub page_id: String,
 }
 
 #[derive(Debug)]
@@ -101,30 +100,17 @@ async fn serve_resource(
     let Some(binding) = state.tokens.lookup(&token) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let Ok(Some(document)) = state.store.doc_by_id(&binding.document_id) else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    if document.deleted != 0
-        || document.format != "html"
-        || document.channel != binding.channel
-        || document.hash != binding.document_hash
-    {
-        return StatusCode::NOT_FOUND.into_response();
-    }
     let Ok(path) = normalize_path(&path) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let Ok(files) = state.store.read_html_bundle(&document) else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    let Some(file) = files.into_iter().find(|file| file.path == path) else {
+    let Ok(Some((media_type, bytes))) = state.store.shown_page_file(&binding.page_id, &path) else {
         return StatusCode::NOT_FOUND.into_response();
     };
     state.tokens.refresh(&token);
     Response::builder()
         .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, file.media_type)
-        .body(axum::body::Body::from(file.bytes))
+        .header(header::CONTENT_TYPE, media_type)
+        .body(axum::body::Body::from(bytes))
         .unwrap_or_else(|_| StatusCode::NOT_FOUND.into_response())
 }
 
@@ -146,9 +132,7 @@ mod tests {
     fn tokens_are_256_bit_url_safe_capabilities() {
         let tokens = PreviewTokens::default();
         let (token, expires_ms) = tokens.mint(PreviewBinding {
-            channel: "personal".into(),
-            document_id: "d".into(),
-            document_hash: "h".into(),
+            page_id: "p".into(),
         });
         assert_eq!(
             base64::engine::general_purpose::URL_SAFE_NO_PAD
@@ -158,6 +142,6 @@ mod tests {
             32
         );
         assert!(expires_ms > now_ms());
-        assert_eq!(tokens.lookup(&token).unwrap().document_id, "d");
+        assert_eq!(tokens.lookup(&token).unwrap().page_id, "p");
     }
 }

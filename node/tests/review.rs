@@ -8016,20 +8016,22 @@ async fn shown_work_is_on_the_review_until_the_candidate_moves() {
     let slug = items[0]["document_slug"].as_str().unwrap().to_string();
     assert!(slug.starts_with("shown-"), "{slug}");
 
-    // The page is an ordinary HTML bundle: served only through the isolated
-    // preview origin, with every file it loads beside it.
-    let (status, doc) = f.call("GET", &format!("/api/docs/work/{slug}"), None).await;
-    assert_eq!(status, StatusCode::OK, "{doc}");
-    assert_eq!(doc["format"], "html");
-    assert_eq!(doc["entry_path"], "show/index.html");
-    let mut paths: Vec<_> = doc["bundle_files"]
+    // The page is served only through the isolated preview origin, with every
+    // file it loads beside it, and is not a document.
+    let (status, page) = f
+        .call("GET", &format!("/api/shown/work/{slug}"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page["entry_path"], "show/index.html");
+    let paths: Vec<_> = page["files"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|file| file["path"].as_str().unwrap().to_string())
+        .map(|file| file["path"].as_str().unwrap())
         .collect();
-    paths.sort();
     assert_eq!(paths, ["show/img/a.png", "show/index.html"]);
+    let (status, _) = f.call("GET", &format!("/api/docs/work/{slug}"), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 
     // The session carries it too, read against nothing.
     let (_, session) = f.call("GET", "/api/sessions/s1", None).await;
@@ -8412,8 +8414,10 @@ async fn shown_files_are_listed_and_never_read_from_outside_the_workspace() {
         .as_str()
         .unwrap()
         .to_string();
-    let (_, doc) = f.call("GET", &format!("/api/docs/work/{slug}"), None).await;
-    assert_eq!(doc["entry_path"], "tracon-shown.html", "{doc}");
+    let (_, page) = f
+        .call("GET", &format!("/api/shown/work/{slug}"), None)
+        .await;
+    assert_eq!(page["entry_path"], "tracon-shown.html", "{page}");
 
     for (args, says) in [
         (json!({ "title": "x", "paths": ["../etc"] }), "relative"),

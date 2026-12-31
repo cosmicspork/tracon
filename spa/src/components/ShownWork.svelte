@@ -19,12 +19,15 @@
     items,
     onReview = false,
     reviewer = null,
+    node = '',
   }: {
     items: ShownWork[]
     /** On a review, staleness is against its candidate; a session has none. */
     onReview?: boolean
     /** The review session's id: what it showed is marked as the reviewer's. */
     reviewer?: string | null
+    /** The peer it was shown on, which keeps its pages; empty is this node. */
+    node?: string
   } = $props()
 
   const split = $derived(splitShown(onReview ? orderForReview(items) : items))
@@ -36,7 +39,7 @@
   async function open(item: ShownWork) {
     if (!item.document_slug) return
     try {
-      const preview = await api.previewShown(item.channel, item.document_slug)
+      const preview = await api.previewShown(item.channel, item.document_slug, node)
       opened[item.id] = preview.url
     } catch (cause) {
       failed[item.id] = cause instanceof Error ? cause.message : String(cause)
@@ -115,7 +118,7 @@
       {#if item.format === 'html' && !opened[item.id]}
         <button class="lnk" onclick={() => open(item)}>Open here</button>
       {/if}
-      <a href="/shown/{item.channel}/{item.document_slug}">{item.format === 'html' ? 'Open full size' : 'Open the files'}</a>
+      <a href="/shown/{item.channel}/{item.document_slug}{node ? `?node=${encodeURIComponent(node)}` : ''}">{item.format === 'html' ? 'Open full size' : 'Open the files'}</a>
     </div>
     {#if failed[item.id]}
       <p class="crit">Could not load the isolated preview: {failed[item.id]}</p>

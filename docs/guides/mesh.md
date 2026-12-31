@@ -272,7 +272,7 @@ home is unreachable. The node's own machine still needs nothing.
 ## Channels a node does not hold
 
 A node holds the channels it was handed: it stores their credentials, provider
-sign-ins, repository records, clones, documents, memories and session workspaces, and
+sign-ins, repository records, clones, memories and session workspaces, and
 runs their sessions. Every node in the mesh still shows what waits on you in every
 channel, held or not: each session's record (its task and state), its
 approval cards and questions, and its reviews and reports. You answer a card, decide a
@@ -280,8 +280,8 @@ review or reply on it from any node, and the answer goes to the node that owns i
 
 So a node that does not hold a channel does store some of it: the session rows, the
 card and question text, and the content of each review you open there, its diff
-included. It stores no transcript, credential, sign-in, repository record, clone,
-document or memory of the channel, and it starts, forks, moves and schedules no session
+included, with any shown page you open there. It stores no transcript, credential,
+sign-in, repository record, clone or memory of the channel, and it starts, forks, moves and schedules no session
 on it: it refuses, saying it does not hold the channel, and the composer does not offer
 it for that channel. **Settings → Everywhere** lists, for each node, the channels it holds and
 the ones it only shows.

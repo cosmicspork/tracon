@@ -3,17 +3,18 @@
   // preview origin like the ones opened in place (ShownWork).
   import { api } from '../lib/api'
 
-  let { channel, slug }: { channel: string; slug: string } = $props()
+  let { channel, slug, node = '' }: { channel: string; slug: string; node?: string } = $props()
   let previewUrl = $state<string | null>(null)
   let error = $state<string | null>(null)
 
   $effect(() => {
     void channel
     void slug
+    void node
     previewUrl = null
     error = null
     api
-      .previewShown(channel, slug)
+      .previewShown(channel, slug, node)
       .then((preview) => (previewUrl = preview.url))
       .catch((cause) => (error = cause instanceof Error ? cause.message : String(cause)))
   })

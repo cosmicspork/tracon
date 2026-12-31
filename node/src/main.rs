@@ -195,6 +195,15 @@ enum Command {
         /// Also list what is kept, and why.
         #[arg(long)]
         all: bool,
+        /// Instead of all that, the documents an older release stored:
+        /// lists them by channel, and `--apply` removes them for good. Take
+        /// them out first with `tracon doc export <dir> --channel <channel>`.
+        /// The plan of a task that is still open stays.
+        #[arg(
+            long,
+            conflicts_with_all = ["caches", "builder", "legacy", "adopt_unlabelled", "all"]
+        )]
+        documents: bool,
     },
     /// Sandbox providers, outside any session.
     Sandbox {
@@ -1293,11 +1302,17 @@ async fn main() -> Result<()> {
         }
         Command::Gc {
             apply,
+            documents: true,
+            ..
+        } => gc_documents(apply).await,
+        Command::Gc {
+            apply,
             caches,
             builder,
             legacy,
             adopt_unlabelled,
             all,
+            documents: false,
         } => {
             use reqwest::Method;
             let v = node_call(
@@ -4923,6 +4938,47 @@ async fn skill_command(cmd: SkillCommand) -> Result<()> {
             Ok(())
         }
     }
+}
+
+/// `tracon gc --documents`.
+async fn gc_documents(apply: bool) -> Result<()> {
+    let v = node_call(
+        reqwest::Method::POST,
+        "/api/maintenance/documents",
+        Some(serde_json::json!({ "apply": apply })),
+        None,
+    )
+    .await?;
+    let mut total = 0;
+    for channel in v["channels"].as_array().into_iter().flatten() {
+        let name = channel["channel"].as_str().unwrap_or("");
+        let documents = channel["documents"].as_u64().unwrap_or(0);
+        total += documents;
+        if documents > 0 {
+            println!(
+                "{:<8} {name}: {documents} document{}, {}",
+                if apply { "removed" } else { "remove" },
+                if documents == 1 { "" } else { "s" },
+                human_bytes(channel["bytes"].as_u64().unwrap_or(0)),
+            );
+        }
+        for slug in channel["kept"].as_array().into_iter().flatten() {
+            println!(
+                "{:<8} {name}: {} — the plan of an open task",
+                "keep",
+                slug.as_str().unwrap_or("")
+            );
+        }
+    }
+    match (total, apply) {
+        (0, _) => println!("no stored documents to remove"),
+        (_, false) => println!(
+            "{total} to remove. This cannot be undone: `tracon doc export <dir> --channel <channel>` \
+             writes them out as files first. Run again with --apply to remove them"
+        ),
+        (_, true) => println!("node.db keeps its size and reuses the space"),
+    }
+    Ok(())
 }
 
 async fn doc_command(cmd: DocCommand) -> Result<()> {

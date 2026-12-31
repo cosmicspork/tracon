@@ -1446,7 +1446,7 @@
   {/if}
   <!-- What the agent showed of the change working, before the evidence and
        files. Its title and body appear once, under On the forge. -->
-  <ShownWork items={shownWork} onReview reviewer={review.review_session_id} />
+  <ShownWork items={shownWork} onReview reviewer={review.review_session_id} node={remoteOwner ?? ''} />
   {#if !remoteOwner && !evidence}
     <div class="banner crit">
       verification evidence missing <b>· this review predates immutable candidate capture</b>
