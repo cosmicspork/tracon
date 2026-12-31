@@ -81,6 +81,8 @@ pub mod stream;
 pub mod telemetry;
 #[cfg(test)]
 mod test_git_env;
+#[cfg(test)]
+mod test_script;
 pub mod tools_image;
 pub mod transfers;
 pub mod unlisted_members;

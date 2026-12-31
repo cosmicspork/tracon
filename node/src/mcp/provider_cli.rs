@@ -1272,10 +1272,8 @@ mod tests {
     }
 
     fn script(dir: &std::path::Path, name: &str, body: &str) -> std::path::PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let program = dir.join(name);
-        std::fs::write(&program, body).unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_script::write(&program, body);
         program
     }
 

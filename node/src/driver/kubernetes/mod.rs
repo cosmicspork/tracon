@@ -1084,16 +1084,13 @@ mod tests {
         );
 
         let buildctl = tmp.path().join("buildctl");
-        std::fs::write(
+        crate::test_script::write(
             &buildctl,
-            format!(
+            &format!(
                 "#!/bin/sh\necho \"$TMPDIR\" > {}/tmpdir\necho 'error: connection refused' >&2\nexit 1\n",
                 tmp.path().display()
             ),
-        )
-        .unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&buildctl, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         table::settings_mut(&mut cfg).builder =
             Some(crate::driver::kubernetes::table::KubeBuilder {
                 registry: "registry.example.com/cosmicspork".into(),

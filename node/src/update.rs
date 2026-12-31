@@ -629,16 +629,10 @@ mod tests {
         let api = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let gh = root.path().join("gh");
-        std::fs::write(
+        crate::test_script::write(
             &gh,
-            format!("#!/bin/sh\nexit {}\n", if verifies { 0 } else { 1 }),
-        )
-        .unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+            &format!("#!/bin/sh\nexit {}\n", if verifies { 0 } else { 1 }),
+        );
         let verifier = Verifier::new(gh, Duration::from_secs(10));
         (root, release_url, api, verifier)
     }
