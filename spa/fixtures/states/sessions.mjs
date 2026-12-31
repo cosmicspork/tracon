@@ -200,6 +200,24 @@ function transcriptEvents(sid) {
   ]
 }
 
+// A session of many short turns: past the twenty the transcript opens with.
+function longTranscriptEvents(sid, turns = 45) {
+  const wt = `/var/lib/tracon/worktrees/orbit-${sid.slice(0, 6)}`
+  const events = [...opening(sid, { prompt: 'Work through the gateway modules one at a time; I will name each.' })]
+  for (let t = 1; t <= turns; t++) {
+    const at = -990000 + t * 20000
+    const file = `${wt}/node/src/gateway/part_${String(t).padStart(2, '0')}.rs`
+    if (t > 1) events.push(ev(sid, 'user_prompt', { text: `Now part ${t}: tighten its error message.` }, at))
+    events.push(
+      ...claudeCall(sid, `toolu_l${t}a`, 'Read', 'read', { file_path: file }, at + 1000, 300, { output: `   1\t// part ${t}` }),
+      ...claudeCall(sid, `toolu_l${t}b`, 'Edit', 'edit', { file_path: file, old_string: 'failed', new_string: `part ${t} refused the request` }, at + 3000, 400, { output: 'The file has been updated.' }),
+      ev(sid, 'message', { text: `Part ${t} now says what it refused and why.` }, at + 6000),
+    )
+    if (t < turns) events.push(ev(sid, 'turn_end', { usage: { total_tokens: 2000 + t } }, at + 8000))
+  }
+  return events
+}
+
 // A run as it starts: its only call began a moment ago and has no result yet.
 // The run is already folded and names nothing under it, so a quick call never
 // flashes its line on screen before the fold takes it.
@@ -794,6 +812,25 @@ export default [
     title: 'Tool calls as a transcript (Claude Code)',
     note: 'A finished run folded with its duration and its failed build named under it; the open run below has a call still running. Paths come from raw_input, from the worktree.',
     api: page(S.transcript, { events: transcriptEvents(S.transcript.id) }),
+  },
+  {
+    id: 'sessions-transcript-long',
+    area: 'sessions',
+    route: `/sessions/${S.transcript.id}`,
+    title: 'A long session opens on its latest turns',
+    note: 'Forty-five turns: the log starts at turn 26 under "show 20 earlier turns · 25 hidden", with "show all" beside it. The outline still lists every turn.',
+    api: page(S.transcript, { events: longTranscriptEvents(S.transcript.id) }),
+  },
+  {
+    id: 'sessions-transcript-long-earlier',
+    area: 'sessions',
+    route: `/sessions/${S.transcript.id}`,
+    title: 'A long session after "show earlier"',
+    note: 'One step on: turns 6 to 45 are drawn, 5 are hidden and the control offers those 5, with no "show all" left to offer.',
+    api: page(S.transcript, { events: longTranscriptEvents(S.transcript.id) }),
+    act: async (page) => {
+      await page.click('.earlier button')
+    },
   },
   {
     id: 'sessions-transcript-first-call',
