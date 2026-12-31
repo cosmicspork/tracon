@@ -18,7 +18,7 @@ import {
   type DeviceStart,
 } from './device'
 
-const refusedWith = (kind: string, status = 400) => new ApiError(status, kind, undefined, undefined, kind)
+const refusedWith = (kind: string, status = 400) => new ApiError(status, kind, undefined, kind)
 
 const start: DeviceStart = {
   approval_id: 'a'.repeat(22),

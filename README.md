@@ -13,7 +13,7 @@ browser, the installed web app or the desktop app, and optionally over a private
 tracon is built for one operator, not an organization chart of agents. A laptop
 node is a complete installation, and almost everything above a session is
 optional: an always-on server, reaching it from off the machine, a mesh of other
-nodes. Work items and phases are there for work that benefits from structure, not
+nodes. Plans and phases are there for work that benefits from structure, not
 paperwork before every conversation; review is a gate on publishing, not on
 working; memory is opt-in and waits for your yes before it is kept. A plain prompt
 against a repository uses none of them. The goal is useful work completed with
@@ -189,7 +189,7 @@ provider model; a channel held only by peers does not complete local setup.
 The first-task guide disappears after any session starts, including one on a peer;
 the composer remains available for subsequent work.
 
-A session runs one phase of an optional work item, or none at all: a *plan*
+A session runs one phase: a *plan*
 session reads and ends by writing the plan; an *execute* session does the work and
 submits a diff for your review; approving publishes it with a credential the agent
 never held.
@@ -205,7 +205,7 @@ failed. That refusal is the design working, not a bug to route around.
 - [Starting work](docs/guides/sessions.md): credentials, what a session is told, review before publish, repository recipes, review sessions, asking and stopping.
 - [Plugins and other MCP servers](docs/guides/plugins.md): installing and allowing plugins, their pages, SQL and Jira.
 - [Using the tools from your own harness](docs/guides/external-harness.md): attaching Claude Code or another harness you run yourself.
-- [Agents off this host](docs/guides/remote-agents.md): admitting agents through agentgateway, as who its signed token names, to a channel's issues, memories, work items and plugins.
+- [Agents off this host](docs/guides/remote-agents.md): admitting agents through agentgateway, as who its signed token names, to a channel's issues, memories and plugins.
 - [More nodes](docs/guides/mesh.md): the hub, enrolling nodes, channels across machines, moving and forking sessions.
 - [Running a node elsewhere](docs/guides/install.md): Kubernetes, a Mac with Apple Containerization, building from source, and what happens when a sandbox's connection drops or the node restarts.
 
@@ -238,7 +238,6 @@ Planned work is tracked as [GitHub issues](https://github.com/cosmicspork/tracon
 | **harness** | The coding agent a node runs — Claude Code or `tracon-agent` — inside the boundary. |
 | **boundary** | The container/network setup that makes the harness's isolation real, proven at startup. |
 | **broker** | The sealed credential store. Agents get tools that use credentials, never the credentials. |
-| **work item / ledger** | The replicated to-do list, optional per session. A session that names one runs one phase of it. |
 | **phase** | `plan` (ends by writing the plan), `execute` (does the work, submits), `review` (a fresh session reads the diff). |
 | **queue** | What is waiting on you, across all nodes: the first thing the home shows under the composer. |
 | **promotion** | A lesson an agent retained, waiting for your nightly yes/no before it enters memory. |

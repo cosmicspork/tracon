@@ -453,14 +453,13 @@
   )
   /** Its plan is on the page with Execute and End beneath it, rather than in the header. */
   const planShown = $derived(plan !== null && acts.execute)
-  /** End the work: close its task, or put a plain session away. */
+  /** End the work: put the session away. */
   async function endWork() {
     if (continuing) return
     continuing = true
     actError = null
     try {
-      if (links?.task && links.task.state !== 'closed') await api.closeTask(links.task.id)
-      else await api.archiveSession(id)
+      await api.archiveSession(id)
       await store.refetch()
       links = await api.sessionLinks(id).catch(() => links)
     } catch (err) {
@@ -556,7 +555,7 @@
 {#snippet endAction()}
   {#if acts.end}
     <button class="lnk" onclick={() => void endWork()} disabled={continuing || unreachable !== null}
-      title={links?.task ? 'close the task' : 'put this work away'}>End</button
+      title="put this work away">End</button
     >
   {/if}
 {/snippet}
@@ -699,7 +698,7 @@
     <div class="banner crit" role="alert">refused <b>· {actError}</b></div>
   {/if}
 
-  <!-- Everything linked to the work under the title: its task, plan,
+  <!-- Everything linked to the work under the title: its plan,
        sessions, review, request and branch. Read again with each look at the
        request, since a merge moves no state here. -->
   <WorkLinksRow sessionId={id} stamp={`${session.state}:${publications.length}:${followLooks}`} bind:links />
@@ -884,9 +883,9 @@
       {/if}
     </div>
   {:else if session.end_reason === 'item_close'}
-    <div class="banner ok">ended at task close <b>· the task is closed{#if session.work_item_id}{' · '}<Name kind="task" id={session.work_item_id} href="/tasks/{session.work_item_id}" />{/if}</b></div>
+    <div class="banner ok">ended at task close <b>· the task it was on was closed</b></div>
   {:else if session.end_reason === 'merged'}
-    <div class="banner ok">ended once its change merged{#if session.work_item_id} <b>· <Name kind="task" id={session.work_item_id} href="/tasks/{session.work_item_id}" /> is closed</b>{/if}</div>
+    <div class="banner ok">ended once its change merged</div>
   {:else if session.end_reason === 'change_landed'}
     <div class="banner ok">ended once its change landed <b>· every change it put up for review was merged or closed, and it waited on nothing</b></div>
   {:else if session.end_reason === 'phase_done'}

@@ -26,12 +26,6 @@ pub const EXTERNAL_PARAM: &str = "Only for a harness you run yourself";
 
 /// Sentences a session is not told: what a harness outside the boundary does.
 const EXTERNAL_ONLY: &[&str] = &[
-    "A harness you run yourself holds no item, so its items are linked to none and are marked \
-     with your lane; pass `worktree` to bind the item to that repository's project, or leave it \
-     out and the item belongs to the whole channel, with no project.",
-    "A harness you run yourself passes the item's `id`.",
-    "A harness you run yourself sees the whole channel, or one project by `project` or by a \
-     `worktree` of its repository.",
     "A harness you run yourself must pass `review_id`, and paths are read from that review's \
      worktree.",
     "From a harness you run yourself, it reaches only the hosts the entry's `egress` names.",
@@ -44,9 +38,6 @@ const EXTERNAL_ONLY: &[&str] = &[
 const SESSION_ONLY: &[&str] = &[
     "Preparation reaches only hosts this session can already reach; the rest are listed in \
      `egress_not_tried`, and request_egress asks for one.",
-    "In a session the node started it is linked to this session's item as discovered-from and \
-     bound to this session's project, so it survives the session.",
-    "A session sees its own project unless it names another.",
     "In a review session it goes on the review you are reviewing, marked with that review's \
      candidate.",
     "In a plan session everything shown is a proposal.",
@@ -55,7 +46,7 @@ const SESSION_ONLY: &[&str] = &[
 /// `tool` as `audience` reads it.
 pub fn shape(tool: &mut Value, audience: Audience) {
     let session = matches!(audience, Audience::Session(_));
-    // A remote agent is neither: it holds no item and no worktree, and has
+    // A remote agent is neither: it holds no worktree, and has
     // no orientation, so it is told neither side's half but is told how an
     // asked call answers.
     let remote = audience == Audience::Remote;
@@ -118,7 +109,6 @@ mod tests {
     use super::*;
     use crate::mcp::{
         approvals, egress, github, gitlab, memory, operator, review, services, setup, show, stash,
-        work,
     };
     use crate::session::Phase;
 
@@ -134,7 +124,6 @@ mod tests {
         all.extend(show::definitions(true));
         all.extend(stash::definitions());
         all.extend(setup::definitions());
-        all.extend(work::definitions());
         all.extend(approvals::definitions());
         all.extend(services::definitions_for(
             &["browser"],

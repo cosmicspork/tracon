@@ -1,5 +1,5 @@
-//! The node's corpus: documents, memories, and work items written through the sync layer
-//! and published to the mesh, project identity, and the orientation a session
+//! The node's corpus: memories written through the sync layer and published to
+//! the mesh, project identity, and the orientation a session
 //! starts with. Reads are always local; see `store::corpus`.
 
 pub mod chunk;
@@ -8,7 +8,6 @@ pub mod html;
 pub mod orientation;
 pub mod project;
 pub mod promote;
-pub mod work;
 
 use serde_json::Value;
 use tracon_sync::{Change, ChangeOp};

@@ -58,8 +58,6 @@ const permission = (over: Partial<Permission> = {}): Permission => ({
     channel: 'main',
     phase: 'execute',
     branch: 'tracon/p1',
-    work_item_id: 'w1',
-    work_item_title: 'Make the attention count mean something',
     session_state: 'waiting_on_you',
   },
   ...over,
@@ -245,10 +243,7 @@ test('requests are answered before reviews, oldest first within a kind', () => {
 
 test('a card says what the session was started to do, and copes when it cannot', () => {
   expect(intentLabel(permission())).toBe(
-    'Make the attention count mean something · execute · main · tracon/p1',
-  )
-  expect(intentLabel(permission({ intent: { ...permission().intent!, work_item_title: null } }))).toContain(
-    'no task',
+    'execute · main · tracon/p1',
   )
   expect(intentLabel(permission({ intent: null }))).toBe('intent unavailable')
 })

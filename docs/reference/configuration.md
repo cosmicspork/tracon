@@ -736,11 +736,8 @@ timeout_secs = 900                  # the default for an entry that sets none
 # dependency_inputs = {}            # named identities of inputs a check depends on ("node" = "22.11");
                                     # changing one deliberately invalidates reuse of a check's result
 
-[work]
-default_priority = 2                # what a new item gets when nobody says
-# [[work.priority]]                 # the named levels people pick from; set, the list replaces the default
-# name = "Urgent"                   # one whole (Urgent 4, Priority 3, Planned 2, Backlog 1)
-# value = 4
+# `default_priority` and `priority` in a `work` table named the priorities of the node's own
+# tasks, which moved to Workboard; they are ignored with a line in the log.
 
 # [spend]                           # what infrastructure may cost: searches (`web_search`, each
                                     # at [search] usd_per_search) and sandboxes on billed runtimes
@@ -1147,7 +1144,7 @@ The tables of `node.toml`, each node scope:
 | `[providers.*]`, `[providers.*.price]`, `models` | node | an upstream may be one machine's own (`http://127.0.0.1:8080`), and the models a node discovers are its own data |
 | `[publish]`, `[publish.style]`, `[github.dispatch]` | node | the programs this node runs; a channel's publish settings are its bindings |
 | `[mesh]` | node | the home address, listeners and timers |
-| `[memory]`, `[supervision]`, `[work]`, `[[work.priority]]`, `[review]` | node | |
+| `[memory]`, `[supervision]`, `[review]` | node | |
 | `[notify]`, `[auth]`, `[external]`, `[remote]`, `[[remote.gateway]]` | node | |
 | `[preview]`, `[embed]` | node | |
 | `[spend]`, `[search]`, `[gc]`, `[metrics]` | node | |
@@ -1241,9 +1238,9 @@ asked and need a narrow authority grant. It also refuses an edit
 to the harness's settings (`.claude/settings…`), which would configure the harness of
 whoever checks the branch out, and an edit tool's write into Git's internals
 (`.git/`). It runs the brokered reads unattended — queries, lookups, searches,
-pipeline and check status, job logs, documents, memory, the ledger —
+pipeline and check status, job logs, memory —
 and asks before every brokered write that others see: a comment, an edited or new
-ticket, a pipeline run, a document other than working notes, a rewritten or deleted work item.
+ticket, a pipeline run.
 A tool whose kind the node does not know is asked. The narrative a call carries (a
 review's or report's title and body, a review's forge description and comment, a ticket's summary and description, a comment,
 a reply, a document's body) is text, not an action, so it is left out of deny

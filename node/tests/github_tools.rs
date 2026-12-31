@@ -1499,7 +1499,6 @@ async fn each_phase_lists_exactly_its_tools_of_the_channels() {
     for offered in [
         "retain",
         "ask_operator",
-        "work_discover",
         "pr_status",
         "run_wait",
         "plan_write",
@@ -1513,7 +1512,6 @@ async fn each_phase_lists_exactly_its_tools_of_the_channels() {
         );
     }
     for withheld in [
-        "work_close",
         "submit_review",
         "pr_merge",
         "pr_comment",
@@ -1537,12 +1535,11 @@ async fn each_phase_lists_exactly_its_tools_of_the_channels() {
     let exec = listed(&t, &CallContext::session("exec", "work", "n1")).await;
     assert_eq!(exec, narrowed(&|n| !Tools::NOT_EXECUTE.contains(&n)));
     // A verdict is a review session's account of someone else's change,
-    // closing the item is the operator's, and starting or stopping other
+    // starting or stopping other
     // sessions directs work an ordinary session does not, and the plan is a
     // plan session's to write; everything else is the execute session's.
     let withheld = [
         "review_verdict",
-        "work_close",
         "session_start",
         "session_stop",
         "plan_write",
@@ -1585,40 +1582,24 @@ async fn each_phase_lists_exactly_its_tools_of_the_channels() {
     );
 }
 
-/// An execute session does not close the item it holds: the refusal says
-/// whose call that is, so the session does not go looking for another way.
-#[tokio::test]
-async fn an_execute_session_calling_work_close_is_told_the_operator_closes_the_item() {
-    state::isolate();
-    let t = phase_rig().await;
-    let exec = CallContext::session("exec", "work", "n1");
-    let (err, v) = call(&t, &exec, "work_close", json!({ "summary": "done" })).await;
-    assert!(err, "{v}");
-    let said = v.to_string();
-    assert!(
-        said.contains("work_close is not offered in an execute session"),
-        "{said}"
-    );
-    assert!(said.contains("the operator closes the item"), "{said}");
-}
-
 /// A tool a phase is not offered is refused when called, not only left off
 /// the list, and the refusal names the phase.
 #[tokio::test]
-async fn a_plan_session_calling_work_close_or_submit_review_is_refused() {
+async fn a_plan_session_calling_submit_review_is_refused() {
     state::isolate();
     let t = phase_rig().await;
     let plan = CallContext::session("plan", "work", "n1");
-    for (tool, args) in [
-        ("work_close", json!({ "summary": "done" })),
-        ("submit_review", json!({ "title": "t", "body": "b" })),
-    ] {
-        let (err, v) = call(&t, &plan, tool, args).await;
-        assert!(err, "{v}");
-        assert!(
-            v.to_string()
-                .contains(&format!("{tool} is not offered in a plan session")),
-            "{v}"
-        );
-    }
+    let (err, v) = call(
+        &t,
+        &plan,
+        "submit_review",
+        json!({ "title": "t", "body": "b" }),
+    )
+    .await;
+    assert!(err, "{v}");
+    assert!(
+        v.to_string()
+            .contains("submit_review is not offered in a plan session"),
+        "{v}"
+    );
 }

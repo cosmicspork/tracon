@@ -91,7 +91,6 @@ pub struct Config {
     pub preview: Preview,
     /// The runtime-storage sweep on a timer: off unless set.
     pub gc: Gc,
-    pub work: Work,
     /// Hosts the node attaches a stored credential to, on behalf of a client
     /// that never holds it.
     pub upstreams: Upstreams,
@@ -468,6 +467,19 @@ fn retired_docs_keys(text: &str) -> Vec<String> {
         .into_iter()
         .filter(|key| value.get("docs").and_then(|docs| docs.get(*key)).is_some())
         .map(|key| format!("docs.{key}"))
+        .collect()
+}
+
+/// The `[work]` keys `text` still sets that named the priorities of the
+/// node's own tasks, as `table.key`: the node keeps none now.
+fn retired_work_keys(text: &str) -> Vec<String> {
+    let Ok(value) = toml::from_str::<toml::Value>(text) else {
+        return Vec::new();
+    };
+    ["priority", "default_priority"]
+        .into_iter()
+        .filter(|key| value.get("work").and_then(|work| work.get(*key)).is_some())
+        .map(|key| format!("work.{key}"))
         .collect()
 }
 
@@ -3191,108 +3203,6 @@ impl Default for Memory {
     }
 }
 
-/// How the work ledger reads an item's priority. The ledger stores an
-/// integer and runs higher first; these name the values people pick from.
-/// Written out, the list replaces the default whole; an empty list names
-/// nothing and priorities are plain numbers.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Work {
-    /// `[[work.priority]]`: the named levels.
-    pub priority: Vec<PriorityLevel>,
-    /// What a new item gets when nobody says.
-    pub default_priority: i64,
-}
-
-/// One named priority.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PriorityLevel {
-    pub name: String,
-    pub value: i64,
-}
-
-impl Default for Work {
-    fn default() -> Self {
-        let level = |name: &str, value| PriorityLevel {
-            name: name.into(),
-            value,
-        };
-        Self {
-            priority: vec![
-                level("Urgent", 4),
-                level("Priority", 3),
-                level("Planned", 2),
-                level("Backlog", 1),
-            ],
-            default_priority: 2,
-        }
-    }
-}
-
-impl Work {
-    /// The levels, highest first.
-    pub fn levels(&self) -> Vec<PriorityLevel> {
-        let mut levels = self.priority.clone();
-        levels.sort_by_key(|l| std::cmp::Reverse(l.value));
-        levels
-    }
-
-    /// The name of a priority, when a level has exactly that value.
-    pub fn priority_name(&self, value: i64) -> Option<&str> {
-        self.priority
-            .iter()
-            .find(|l| l.value == value)
-            .map(|l| l.name.as_str())
-    }
-
-    /// A priority as someone wrote it: a level's name (any case) or a number.
-    pub fn parse_priority(&self, text: &str) -> Result<i64, String> {
-        let text = text.trim();
-        if let Some(level) = self
-            .priority
-            .iter()
-            .find(|l| l.name.eq_ignore_ascii_case(text))
-        {
-            return Ok(level.value);
-        }
-        text.parse().map_err(|_| {
-            let levels = self.levels();
-            let names: Vec<&str> = levels.iter().map(|l| l.name.as_str()).collect();
-            if names.is_empty() {
-                format!("priority {text:?} is not a number")
-            } else {
-                format!(
-                    "priority {text:?} is not a number or one of {}",
-                    names.join(", ")
-                )
-            }
-        })
-    }
-}
-
-/// Refuse levels a picker could not tell apart: an empty name, or a name or
-/// value given twice.
-pub fn validate_priorities(levels: &[PriorityLevel]) -> Result<(), String> {
-    let mut names = std::collections::BTreeSet::new();
-    let mut values = std::collections::BTreeSet::new();
-    for level in levels {
-        let name = level.name.trim();
-        if name.is_empty() {
-            return Err("work.priority: a level has no name".into());
-        }
-        if !names.insert(name.to_ascii_lowercase()) {
-            return Err(format!("work.priority: {name:?} is given twice"));
-        }
-        if !values.insert(level.value) {
-            return Err(format!(
-                "work.priority: value {} is given to two levels",
-                level.value
-            ));
-        }
-    }
-    Ok(())
-}
-
 /// Request shapes the model gateway knows how to inject a credential into.
 pub const SHAPE_ANTHROPIC: &str = "anthropic";
 pub const SHAPE_OPENAI: &str = "openai";
@@ -3672,7 +3582,6 @@ impl Default for Config {
             remote: Remote::default(),
             preview: Preview::default(),
             gc: Gc::default(),
-            work: Work::default(),
             upstreams: Upstreams::default(),
             placement: Default::default(),
             spend: Spend::default(),
@@ -4169,6 +4078,13 @@ impl Config {
                 path.display()
             );
         }
+        for key in retired_work_keys(text) {
+            tracing::warn!(
+                "{}: {key} named the priorities of the node's own tasks, which moved to \
+                 Workboard; it is ignored, and can go",
+                path.display()
+            );
+        }
         if let Some(section) = retired_qa_section(text) {
             tracing::warn!(
                 "{}: [qa] is ignored; candidate QA deploys, browser runs and prototype builds were removed ({section})",
@@ -4217,8 +4133,6 @@ impl Config {
         validate_search(&config.search).map_err(|error| format!("{}: {error}", path.display()))?;
         validate_sandbox(&config).map_err(|error| format!("{}: {error}", path.display()))?;
         limits::apply(&mut config).map_err(|error| format!("{}: {error}", path.display()))?;
-        validate_priorities(&config.work.priority)
-            .map_err(|error| format!("{}: {error}", path.display()))?;
         upstreams::validate_upstreams(&config.upstreams)
             .map_err(|error| format!("{}: {error}", path.display()))?;
         validate_home(&config.mesh).map_err(|error| format!("{}: {error}", path.display()))?;
@@ -6231,50 +6145,18 @@ models = []
         assert!(default_models("totally-unknown").is_empty());
     }
 
+    /// `[work]` loads whatever it holds, changes nothing, and is named.
     #[test]
-    fn priorities_are_named_by_the_operator_or_left_as_numbers() {
-        let load = |text: &str| Config::from_toml(text, Path::new("node.toml"));
-        let cfg = load("").unwrap();
-        let names: Vec<&str> = cfg.work.priority.iter().map(|l| l.name.as_str()).collect();
-        assert_eq!(names, ["Urgent", "Priority", "Planned", "Backlog"]);
-        assert_eq!(cfg.work.default_priority, 2);
-        assert_eq!(cfg.work.priority_name(4), Some("Urgent"));
+    fn the_retired_task_priorities_still_load_and_are_named() {
+        let text = "[work]\ndefault_priority = \"High\"\n\n[[work.priority]]\nname = \"\"\n";
         assert_eq!(
-            cfg.work.priority_name(0),
-            None,
-            "an unnamed value is a number"
+            retired_work_keys(text),
+            ["work.priority", "work.default_priority"]
         );
-        assert_eq!(cfg.work.parse_priority("urgent"), Ok(4));
-        assert_eq!(cfg.work.parse_priority(" 7 "), Ok(7));
-        assert!(cfg
-            .work
-            .parse_priority("soon")
-            .unwrap_err()
-            .contains("Urgent"));
-
-        // Written out, the list replaces the default, in any order.
-        let cfg = load(
-            "[work]\ndefault_priority = 0\n[[work.priority]]\nname = \"Low\"\nvalue = -1\n\
-             [[work.priority]]\nname = \"High\"\nvalue = 10\n",
-        )
-        .unwrap();
-        let levels: Vec<i64> = cfg.work.levels().iter().map(|l| l.value).collect();
-        assert_eq!(levels, [10, -1], "highest first");
-        assert_eq!(cfg.work.default_priority, 0);
-
-        // An empty list names nothing: priorities are plain numbers.
-        let cfg = load("[work]\npriority = []\n").unwrap();
-        assert!(cfg.work.levels().is_empty());
-        assert_eq!(cfg.work.parse_priority("3"), Ok(3));
-        assert!(cfg.work.parse_priority("Urgent").is_err());
-
-        for refused in [
-            "[[work.priority]]\nname = \"\"\nvalue = 1\n",
-            "[[work.priority]]\nname = \"A\"\nvalue = 1\n[[work.priority]]\nname = \"a\"\nvalue = 2\n",
-            "[[work.priority]]\nname = \"A\"\nvalue = 1\n[[work.priority]]\nname = \"B\"\nvalue = 1\n",
-        ] {
-            assert!(load(refused).is_err(), "{refused}");
-        }
+        let config = Config::from_toml(text, Path::new("node.toml")).unwrap();
+        let written = toml::to_string(&config).unwrap();
+        assert!(!written.contains("default_priority"), "{written}");
+        assert!(retired_work_keys("name = \"n\"\n").is_empty());
     }
 
     /// What configured the node's own documents loads whatever it holds,

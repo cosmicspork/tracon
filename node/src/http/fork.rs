@@ -10,8 +10,7 @@
 //! records the fork on the source.
 //!
 //! Either way the fork gets its own branch (the source's name plus a suffix
-//! unless the operator names one), its own workspace, budget and model, and
-//! a task of its own or none: the source keeps its task. Its first prompt
+//! unless the operator names one), its own workspace, budget and model. Its first prompt
 //! says it is a fork of the source at the head commit, with the operator's
 //! note. The fork names its source (`forked_from`); the source records a
 //! `forked` event naming the fork.
@@ -27,7 +26,7 @@ use serde_json::{json, Value};
 use super::api::{ApiError, ApiResult, AppState};
 use crate::session::{NewSession, Phase};
 use crate::store::SessionRow;
-use crate::transfers::{self, ContextSelection, ForkItem, TransferFork, TransferIntent};
+use crate::transfers::{self, ContextSelection, TransferFork, TransferIntent};
 
 /// `POST /api/sessions/{id}/fork`.
 #[derive(Debug, Deserialize, Default)]
@@ -56,12 +55,6 @@ pub struct ForkBody {
     /// credential then picks it.
     #[serde(default)]
     pub harness: Option<String>,
-    /// An existing task for the fork (never the source's).
-    #[serde(default)]
-    pub work_item_id: Option<String>,
-    /// A new task made for the fork.
-    #[serde(default)]
-    pub new_item: Option<ForkItem>,
     /// The runtime the fork executes on, of those its node offers, so that
     /// work can be handed to another sandbox without changing node. Absent
     /// or empty: that node's placement rules decide.
@@ -73,92 +66,6 @@ pub struct ForkBody {
     /// A fork here reads them where they are.
     #[serde(default)]
     pub send_transcript: bool,
-}
-
-/// The task a fork starts on.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ForkTask {
-    None,
-    /// One that already existed.
-    Existing(String),
-    /// One made for this fork.
-    Made(String),
-}
-
-impl ForkTask {
-    pub fn item(&self) -> Option<&str> {
-        match self {
-            ForkTask::None => None,
-            ForkTask::Existing(item) | ForkTask::Made(item) => Some(item),
-        }
-    }
-}
-
-/// The task the fork takes on the node it starts on: the one it was given,
-/// a new one made for it, or none. The source's own task is refused: the
-/// source keeps it.
-pub fn fork_task(
-    s: &AppState,
-    channel: &str,
-    project_id: Option<&str>,
-    source_item: Option<&str>,
-    fork: &TransferFork,
-) -> ApiResult<ForkTask> {
-    if let Some(item) = fork.work_item_id.as_deref() {
-        if Some(item) == source_item {
-            return Err(ApiError::new(
-                StatusCode::CONFLICT,
-                "the source keeps its task; give the fork a new task, another one, or none",
-            ));
-        }
-        let found = s
-            .store()
-            .work_get(item)?
-            .filter(|row| row.channel == channel)
-            .ok_or_else(|| {
-                ApiError::new(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    format!("no task {item} on {channel}"),
-                )
-            })?;
-        return Ok(ForkTask::Existing(found.id));
-    }
-    let Some(new_item) = &fork.new_item else {
-        return Ok(ForkTask::None);
-    };
-    let item = crate::corpus::work::create(
-        s.store(),
-        s.manager.bus(),
-        &s.node_id,
-        crate::corpus::work::NewWork {
-            channel: channel.to_string(),
-            project_id: project_id.map(str::to_string),
-            title: new_item.title.clone(),
-            body: new_item.body.clone(),
-            deps: vec![],
-            priority: s.cfg.live().work.default_priority,
-            discovered_from: None,
-            discovered_by_session: None,
-            discovered_by_lane: None,
-            origin_plugin: None,
-            origin_ref: None,
-        },
-    )
-    .map_err(super::api::work_err)?;
-    Ok(ForkTask::Made(item.id))
-}
-
-/// The phase a fork starts in: execute, on its branch, unless it is on a
-/// task just made for it and the channel's execute phase requires a plan,
-/// which a new task does not have yet; then it plans first.
-pub fn fork_phase(s: &AppState, channel: &str, task: &ForkTask) -> Phase {
-    let requires_plan = s.manager.bindings(channel)["phases"]["execute"]["requires_plan"]
-        .as_bool()
-        .unwrap_or(true);
-    match task {
-        ForkTask::Made(_) if requires_plan => Phase::Plan,
-        _ => Phase::Execute,
-    }
 }
 
 /// Where a fork started, as its source records it.
@@ -233,7 +140,7 @@ fn conflict(message: impl Into<String>) -> ApiError {
 pub async fn fork_session(
     State(s): State<AppState>,
     Path(id): Path<String>,
-    Json(body): Json<ForkBody>,
+    super::strict::StrictJson(body): super::strict::StrictJson<ForkBody>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let source = s
         .store()
@@ -289,40 +196,13 @@ pub async fn fork_session(
         .map(str::trim)
         .filter(|harness| !harness.is_empty())
         .map(str::to_string);
-    let new_item = match &body.new_item {
-        Some(item) if !item.title.trim().is_empty() => Some(item.clone()),
-        Some(_) => {
-            return Err(ApiError::new(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "a new task for the fork needs a title",
-            ))
-        }
-        None => None,
-    };
-    let work_item_id = body
-        .work_item_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|item| !item.is_empty())
-        .map(str::to_string);
-    if work_item_id.is_some() && new_item.is_some() {
-        return Err(ApiError::new(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "give the fork an existing task or a new one, not both",
-        ));
-    }
-    if work_item_id.is_some() && work_item_id == source.work_item_id {
-        return Err(conflict(
-            "the source keeps its task; give the fork a new task, another one, or none",
-        ));
-    }
     let fork = TransferFork {
         branch,
         model,
         budget_tokens: body.budget_tokens,
         harness,
-        work_item_id,
-        new_item,
+        work_item_id: None,
+        new_item: None,
         execute_on: body.execute_on,
     };
     let selection = ContextSelection {
@@ -375,13 +255,6 @@ async fn fork_here(
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let channel = source.channel.clone();
     let context = transfers::select_context(s.store(), &channel, selection)?;
-    let task = fork_task(
-        s,
-        &channel,
-        source.project_id.as_deref(),
-        source.work_item_id.as_deref(),
-        &fork,
-    )?;
     let described = transfers::describe_source(
         s.store(),
         source,
@@ -400,7 +273,7 @@ async fn fork_here(
         branch: &fork.branch,
         note: &context.note,
         history: true,
-        work_item_id: task.item(),
+        task: None,
         root_prompt: root_prompt.as_ref(),
         later: &later,
         bundle: crate::session::handoff::Bundle::Here,
@@ -411,12 +284,11 @@ async fn fork_here(
         repo_path: String::new(),
         branch: Some(fork.branch.clone()),
         base: None,
-        work_item_id: task.item().map(str::to_string),
         model: fork.model.clone().unwrap_or_else(|| source.model.clone()),
         budget_tokens: Some(fork.budget_tokens.unwrap_or(source.budget_tokens)),
         initial_prompt: Some(prompt),
         node_id: None,
-        phase: fork_phase(s, &channel, &task),
+        phase: Phase::Execute,
         review_id: None,
         base_sha: None,
         workspace_id: None,
@@ -485,7 +357,6 @@ async fn fork_here(
             "head_sha": head,
             "branch": session.branch,
             "workspace_id": workspace.id,
-            "work_item_id": session.work_item_id,
         })),
     ))
 }

@@ -22,7 +22,7 @@
 # refuses a different bundle under the version it already runs, and offers
 # the shipped one only when its version is higher.
 
-version = 38
+version = 39
 
 # --- 1. The harness and Git's internals stay the node's ---------------------
 # The harness's own configuration is the node's to write, not the session's.
@@ -195,43 +195,16 @@ matches = ["plugin_write_status"]
 # operator's name where colleagues will read it, and one look before it lands
 # costs less than the retraction.
 
-# Memory and the ledger are the node's own. Reading them is free; what the
+# Memory is the node's own. Reading it is free; what the
 # agent retains is bounded by kind (a lesson waits for the nightly batch)
 # rather than by asking every time. Documents are kept by an MCP server the
 # operator configures, and its tools are decided below as any server's are.
 [[rule]]
-id = "corpus-and-ledger"
+id = "memory"
 verdict = "allow"
-reason = "Recalling what is known, reading the ledger, retaining a fact, or recording and closing work changes nothing the operator has not agreed to."
+reason = "Recalling what is known or retaining a fact changes nothing the operator has not agreed to."
 kinds = ["tool"]
-matches = [
-    "recall",
-    "retain",
-    "work_ready",
-    "work_list",
-    "work_show",
-    "work_discover",
-    "work_close",
-]
-
-# A plugin reaches the ledger through the node's `work/create`, `work/show`,
-# `work/list` and `events/subscribe` methods, decided here under the tool
-# names `work_create`, `work_show`, `work_list` and `events_subscribe`, with
-# the plugin's name in the arguments as `plugin`. No agent is offered
-# `work_create` or `events_subscribe`, so this rule allows only plugins:
-# creating an item records work, which `work_discover` already does unasked,
-# and following the items a plugin created reads what it already may. A
-# bundle that wants one plugin kept off the ledger denies `work_create` for it.
-[[rule]]
-id = "plugin-ledger"
-verdict = "allow"
-reason = "A plugin creating, reading or following items on its own channel's ledger records work and changes nothing the operator has not agreed to."
-kinds = ["tool"]
-matches = ["work_create", "work_show", "work_list", "events_subscribe"]
-
-# Rewriting or deleting an item is not named above: `work_update` and
-# `work_delete` change what the operator wrote down or agreed to, so each one
-# is put to the operator first.
+matches = ["recall", "retain"]
 
 # A tool of an MCP server the operator configured (`[[mcp_server]]`) is asked,
 # since only its name is known here. Where the operator chose to trust what a

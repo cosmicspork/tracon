@@ -15,13 +15,11 @@
   let {
     channel,
     repo,
-    workItem = null,
     view = $bindable(null),
     inbox = false,
   }: {
     channel: string
     repo: string
-    workItem?: string | null
     /** The node's answer, for a launcher that must not start what it refuses. */
     view?: RepoReadiness | null
     /** Drawn as the top line of the composer's box: a dim note while a start
@@ -31,14 +29,14 @@
   let timer: ReturnType<typeof setTimeout> | undefined
 
   $effect(() => {
-    const key = [channel, repo.trim(), workItem]
+    const key = [channel, repo.trim()]
     clearTimeout(timer)
     view = null
     if (!key[0] || !key[1]) return
     // Typed paths change a keystroke at a time; ask once they settle.
     timer = setTimeout(async () => {
       try {
-        const answer = await api.readiness(channel, repo.trim(), workItem)
+        const answer = await api.readiness(channel, repo.trim())
         if (answer.channel === channel && answer.repo === repo.trim()) view = answer
       } catch {
         view = null

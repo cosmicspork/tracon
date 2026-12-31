@@ -40,7 +40,7 @@
   import { router } from '../lib/router.svelte'
   import { nextUp, untilLabel } from '../lib/schedules'
   import { store } from '../lib/store.svelte'
-  import type { Session, SessionStarter, WorkView } from '../lib/types'
+  import type { Session, SessionStarter } from '../lib/types'
   import { isCoordinator, nestUnder, startedUnder } from '../lib/coordinator'
 
   const running = $derived(store.queue.running)
@@ -184,27 +184,11 @@
     }
   }
 
-  // Addressed with an item: the work screen sending a phase here to start.
-  const params = $derived(new URLSearchParams(router.search))
-  const itemId = $derived(params.get('item'))
   // Addressed by an app's link: its text, in the fragment, fills the form.
-  const prefill = $derived(!itemId && labs.on('app-links') ? parsePrefill(router.hash) : null)
+  const prefill = $derived(labs.on('app-links') ? parsePrefill(router.hash) : null)
   // Nothing has run anywhere yet: the first-task card, every segment's label,
   // and the lanes' empty lines.
-  const firstTask = $derived(!itemId && hasAnswer(store.loads.sessions) && store.sessions.size === 0)
-  const phase = $derived<'plan' | 'execute'>(params.get('phase') === 'execute' ? 'execute' : 'plan')
-  let item = $state<WorkView | null>(null)
-  $effect(() => {
-    const id = itemId
-    if (!id) {
-      item = null
-      return
-    }
-    api
-      .workItem(id)
-      .then((d) => (item = d.item))
-      .catch(() => (item = null))
-  })
+  const firstTask = $derived(hasAnswer(store.loads.sessions) && store.sessions.size === 0)
 </script>
 
 <!-- A refresh that fails once the node is known keeps the composer, and
@@ -217,10 +201,8 @@
     {#if firstTask}
       <FirstTaskGuide node={store.node?.name ?? 'this node'} />
     {/if}
-    {#key itemId ?? (prefill ? router.hash : null)}
+    {#key prefill ? router.hash : null}
       <Composer
-        {item}
-        {phase}
         {prefill}
         preferredNodeId={composerNodeId}
         preferredChannel={composerChannel}

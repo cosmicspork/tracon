@@ -38,7 +38,7 @@ boundary like any other harness.
   application, no seeder, no tool added to its image. A repository supplies what it
   already has — its Dockerfile, its scripts, its tests — and the node supplies the rest.
   Config is materialized into scratch directories at session start.
-- **The corpus outlives the tooling.** Memory, docs, work items, and events use
+- **The corpus outlives the tooling.** Memory, docs and events use
   boring schemas with plain-text export. When the orchestration layer becomes
   obsolete, the accumulated context must survive it.
 
@@ -46,7 +46,7 @@ boundary like any other harness.
 
 - A personal agent workspace: one node is a complete installation, and the mesh is
   optional. Independent installations, not multi-user tenancy.
-- Enforce granted authority, not mandatory work items, phases, models or review.
+- Enforce granted authority, not mandatory phases, models or review.
 - Keep untrusted execution isolated and credentials outside agent-owned state.
 - Prefer useful environments, clear evidence and human intervention over more machinery.
 - Record scoped decisions and supersede them explicitly; keep harnesses replaceable.
@@ -72,7 +72,7 @@ boundary like any other harness.
   holds (credentials, repositories, documents) is decided by the channels it is given.
   The always-on node is the mesh's meeting point: with `[mesh] home = true` it serves
   the hub's routes (*The hub*, below), and *Mesh frames* describes what runs.
-- Build on the existing ledger, documents, workspace snapshots, evidence, scoped grants
+- Build on the existing workspace snapshots, evidence, scoped grants
   and launch manifests. Do not replace the store, and keep any agent loop out of the
   node: `tracon-agent` is a separate harness binary run inside the boundary.
 
@@ -1787,7 +1787,7 @@ changes requested, rejected, published, checks failed, run, expired — goes bac
 it as its next prompt carrying what the status tool would return, together with
 what is still open. Whatever a status call already returned decided counts as told
 and is not sent twice. Once nothing is open and nothing untold remains, the turn's
-end does what it always did; a closed work item still ends the session at once. A
+end does what it always did. A
 decision the API makes nudges the supervisor; the tick is the backstop for one
 nothing announced. Egress asks are not held on: a refused connection raises one
 whether or not the agent wants the host. Nor are issue drafts, which say outright
@@ -1875,10 +1875,9 @@ operator, and an approval whose edits do.
 two minutes the node reads each change it opened, using the brokered credential and the
 same status call the forge tools make. That covers CI, draft or ready, open, merged or
 closed, the review decision, and comments. It records what moved as a `forge_follow`
-event on the submitting session, so the event lands on that session's work item too, and
-pushes it named ("CI failed on `node`", "marked ready", "2 new comments"). It also
-records where the change stands on the submitting session's work item, and the merge
-closes that item. The first
+event on the submitting session, and
+pushes it named ("CI failed on `node`", "marked ready", "2 new comments"). The merge
+ends the session. The first
 look is a baseline, not news. A change that has merged or closed is not read again.
 Following never merges, approves, retries or comments. It polls rather than taking
 webhooks, which would need the node reachable from the forge. A review with no
@@ -1910,7 +1909,7 @@ Even then, the node never merges, approves, retries a pipeline or comments.
 (a `pipeline_follow` row, with what the pipeline looked like right after as the
 baseline) and says so in its result. The same two-minute tick reads it through the
 brokered credential: each job that passed, failed or was canceled is a `pipeline_follow`
-event on the session (and so its work item), or on the channel's log for a harness the
+event on the session, or on the channel's log for a harness the
 operator runs, and the pipeline finishing, failing or stopping at a manual job is pushed
 as well. Following ends there, or after a day without movement; playing the manual job
 follows it again. It is a subscription of its own, so a pipeline outlives the merge
@@ -2316,9 +2315,7 @@ session is for and what bounds it — the node it runs on, the item and phase, t
 plan or the diff under review, the enforced agreements, the operator's directives,
 notes and launch customization — is
 assembled first and is never dropped to make room for
-anything else. Other ready work is discretionary and gets what is left of the
-context cap, in ledger order.
-The cap used to be enforced by truncating
+anything else. The cap used to be enforced by truncating
 the assembled text, which cut from the end, where the task and the constraints were:
 long guides could leave a session a wall of advice and no job. Whatever does not
 fit is named — which piece, how much is missing, and the call that fetches the rest —
@@ -2326,89 +2323,54 @@ in the orientation the agent reads and on the event the operator reads. A bare
 `trimmed` flag is not enough for either of them: neither can tell from it whether the
 thing they needed was one of the things that was left out.
 
-## Work ledger
+## Work, plans and links
 
-Beads-inspired, not Beads: ready-work as a deterministic topological order every
-replica computes identically, hash ids that two nodes mint offline without
-collision, and a `discovered-from` edge so work found mid-session survives the
-session. Storage is the node's SQLite, replicated per channel; readiness is derived,
-never stored.
+**The node keeps no tasks.** It once had a work ledger; tasks live in a service of
+their own now (Workboard), which a node reaches as an `[[mcp_server]]`, so a coordinator
+that wants a list of ready work reads it with that service's tools. A session starts from
+a prompt, a link another app filled in, or a schedule. What an older release stored stays
+in the store, read-only and on that node alone: `work_item` rows do not replicate, a change
+to one from an older peer is dropped, and an older peer asking this node to start a session
+on a task is refused, saying so. `tracon work export` prints them all, and the data export
+carries them. A session that ran on a task keeps its `work_item_id` as history.
 
-**Priority is an integer; the names are configuration.** Higher runs first.
-`[[work.priority]]` names the values people pick from (Urgent 4, Priority 3,
-Planned 2, Backlog 1 by default) and `[work] default_priority` is what a new item
-gets; an empty list leaves plain numbers. Names are read where an item is shown or
-written, never stored, so renaming a level renames every item at that value and a
-peer with other names reads the same numbers its own way.
+**A project is a repository.** The project id is the channel and canonical remote hashed
+(`corpus::project`), so every node names a repository the same way; the `project` row that
+gives it a readable name is node-local.
 
-**A project is a repository, and an item belongs to at most one.** The project id
-is the channel and canonical remote hashed (`corpus::project`), so every node names
-a repository the same way; the `project` row that gives it a readable name is
-node-local, so a peer's item can name a project this node has not seen. An item
-recorded without one (a composed prompt, the operator's form) takes the project of
-the first session launched on it. Moving an item between projects edits the column;
-the item's id, minted from the project it began in, does not change.
+**A merge ends the work.** Publishing does not end a session: it stays through CI and
+review until its change merges, and the merge ends it with no extra step (`end_reason` is
+`merged`, `Manager::change_merged`): the last of the sessions that continued one another,
+unless it waits on something or another review of that work is still open. A suspended one
+ends at once, and one whose change merges while it is being suspended ends as soon as it is.
 
-**Agents keep the ledger as the operator does.** `work_list` and `work_show` read
-it unattended; `work_update` and `work_delete` are put to the operator, and are
-scoped to the caller's channel. Neither closes or deletes an item a session holds:
-closing ends the holder, which is the operator's call alone. A session is not
-offered `work_close` and cannot close its own item through `work_update`, and
-publishing its change does not close it either: publishing marks the item published
-(its change's address, the candidate it carries, and `published`), and the item stays
-open through CI and review until that change merges. Following the change carries its
-state onto the item (`published`, `merged`, or `closed` without merging), and the merge
-closes the item and ends the session holding it, a suspended one at once, so a task
-ends at merge with no extra step (`end_reason` is `merged`; `item_close` is an operator's
-close). A session that published with no item ends at the merge too
-(`Manager::change_merged`): the last of the sessions that continued one another, unless
-it waits on something or another review of that work is still open. A task ends when its change merges or when the
-operator closes it (`POST /api/work/{id}/close`, whatever its state), nothing else.
-These columns replicate with the item (sync schema step 11), so every node and
-`work_list`/`work_show` read the published-but-unmerged state the same way
-(`change.awaiting`: `merge`). The `acceptance` and `accepted_candidate` columns an
-older release wrote stay in the sync schema so rows still replicate with older peers,
-but nothing reads them, and this release writes `acceptance` as `merge`; as it starts,
-a node closes any open task whose change had merged while it waited on an acceptance
-(`lifecycle::close_merged`). `work_update` refuses an `acceptance` argument, naming
-it.
-
-**Work items are an opt-in structure, not a requirement.** A plain prompt starts
-an execute session claiming no item, plan, or review lifecycle at all. Naming an
-item is what turns structural enforcement on: picking an item for `execute` gates
-on its plan being written (a channel binding can waive that), and closing the item
-ends the session that held it. A plan session starts from an item or from a prompt
-alone.
-Context rot is mitigated by mechanism where the workflow opts in, not by a line
-in a markdown file a plain session never claimed to follow.
+**Structure is opt-in.** A plain prompt starts an execute session with no plan and no
+review lifecycle. Context rot is mitigated by mechanism where the workflow opts in, not by
+a line in a markdown file a plain session never claimed to follow.
 
 **A plan belongs to the session that wrote it.** A plan session ends by calling
 `plan_write`, which keeps the plan in `session_plan` (one per session, replaced when it
 is written again) and records `plan_artifact` with its body, which is also how the
 channel's other nodes learn it (`Store::append_mirrored_event`). The execute session finds
 it along its lineage: from `continued_from` back to the nearest session that wrote one,
-else the latest plan a session of its item wrote (`plans::find`). The execute gate, the
-orientation's reserved tier and `plan_read` all read it that way. Older releases wrote
+else, where the lineage began on a task an older release kept, the latest plan a session
+of that task wrote (`plans::find`). The orientation's reserved tier and `plan_read` all read it that way. Older releases wrote
 the plan as the document `plan-<item id>` and named it on the item as `phase_plan_slug`:
 the migration copies each onto the session that wrote it, the document is still read
-where no session is known to have, and nothing writes the slug now. A schedule's plan run
-starts on its prompt and writes no item.
+where no session is known to have, and nothing writes the slug now.
 
 **What a piece of work is linked to is recorded state, and its actions are few.**
-An item's sessions are the ones that held it. A plain session's are its lineage, meaning
-what it continued and what continued it. The links routes (`/api/work/{id}/links`,
-`/api/sessions/{id}/links`) give the task, the plan (the session that
-wrote it and its hash), those sessions (phase,
-state, end reason), their reviews with the request each was published as and its forge
-state, and the latest branch: nothing derived and no next step. A session page offers,
+A session's work is its lineage, meaning what it continued and what continued it. The links
+route (`/api/sessions/{id}/links`) gives the plan (the session that wrote it and its hash),
+those sessions (phase, state, end reason), their reviews with the request each was
+published as and its forge state, and the latest branch: nothing derived and no next step. A session page offers,
 by state alone, Execute and End after a plan session wrote its plan; Continue and End
 after a session failed, was stopped, spent its budget, was cut off by a restart or an
-exhausted provider, or was suspended; and nothing once its work is done. A task page
-offers Plan (again), Execute, Close and Delete. Continue and Execute both carry the work
+exhausted provider, or was suspended; and nothing once its work is done. Continue and Execute both carry the work
 on from the last session's workspace (`POST /api/sessions/{id}/continue`,
 `lifecycle::carry_on`), in that session's phase, except that a plan session which wrote
 its plan is carried on by executing it. A new direction is typed in the message box once
-it runs. End closes the task, or puts a plain lineage away.
+it runs. End puts the work away.
 
 When nothing about the work changes (same harness, model, node and runtime) and its
 harness can reopen its own conversation, the node carries it on in place
@@ -2435,7 +2397,7 @@ before its state was its own (an upgraded Podman node's) is reopened with its ol
 scratch volume and its own transcript out of the state every session once shared, which
 the node carried out of Podman's `<prefix>-harness-state` into its files store once, at
 its first start; the volume is left for `tracon gc --legacy`. When it cannot be restored (the harness kept no
-record, the workspace was removed, another session is on that workspace or task, the
+record, the workspace was removed, another session is on that workspace, the
 harness cannot resume) the page says which and offers Continue. Compact runs the
 harness's own compaction (`/compact` for Claude Code, `_tracon/compact` for
 tracon-agent) on a live session between turns,
@@ -2704,8 +2666,8 @@ Every node serves the same embedded SPA; a client is a matter of shell.
   each stating why it is not yours: a smaller number earned by hiding work would be
   the same defect in a new place.
 - **A permission card carries the intent of the session that asked.** The node joins
-  each waiting request to its session and work item — item, phase, channel, branch,
-  the session's own state — and the card links into both. Answering "may I run this"
+  each waiting request to its session — phase, channel, branch,
+  the session's own state — and the card links to it. Answering "may I run this"
   by first opening the session to find out what it was for is most of the cost of the
   interruption. Expiry is shown as what it is: once a request lapses the card offers
   no answer, because the node has already denied it and recording a deferral as
@@ -2986,7 +2948,7 @@ settled, as approving or publishing reads its workspace again. Settings → Node
 store, directories measured on disk; plugins by their builds, each one's data by
 channel, and its logs), where each kind that has a real delete is
 deleted, and what that delete does beyond the node; the Nodes screen carries the
-serving node's total. Memories and work items delete one at a time and
+serving node's total. Memories delete one at a time and
 replicate the delete as a tombstone; workspaces and harness state go through Runtime
 storage once their session is archived, by hand or on that schedule; the artefact stash
 (`stash_put`, `stash_get`: bytes for sessions only, never mounted into a check or a
@@ -3020,5 +2982,5 @@ new session on the same workspace.
 
 The parts of this system that will rot are the harness adapters and anything
 tracking harness features. The parts that keep paying are the credential broker, the
-brokered tools, the review gate, the corpus, and the ledger. Build so that when the
-orchestration layer becomes obsolete, the corpus and the ledger outlive it.
+brokered tools, the review gate, and the corpus. Build so that when the
+orchestration layer becomes obsolete, the corpus outlives it.

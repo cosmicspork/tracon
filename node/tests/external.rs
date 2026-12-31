@@ -213,15 +213,7 @@ async fn an_attachment_is_offered_the_channels_tools_but_not_a_review_sessions_v
     state::isolate();
     let h = harness_with(enabled()).await;
     let names = list(&h.operator, "work").await;
-    for wanted in [
-        "recall",
-        "retain",
-        "work_ready",
-        "work_discover",
-        "work_close",
-        "submit_review",
-        "review_status",
-    ] {
+    for wanted in ["recall", "retain", "submit_review", "review_status"] {
         assert!(
             names.contains(&wanted.to_string()),
             "{wanted} not in {names:?}"
@@ -689,50 +681,13 @@ async fn a_review_belongs_to_the_channels_external_callers() {
     assert!(!err, "{out}");
     assert_eq!(out["state"], "new");
 }
+/// A fact an external harness retains against its worktree is of the project
+/// a session launched on that repository is bound to; a detached HEAD does
+/// not matter, since only the repository does.
 #[tokio::test]
-async fn an_external_caller_closes_an_item_by_id() {
+async fn an_external_fact_named_by_its_worktree_is_of_the_project_a_session_there_gets() {
     state::isolate();
-    let h = harness_with(enabled()).await;
-    let (status, _) = call(
-        &h.operator,
-        "POST",
-        "/api/work",
-        Some(json!({ "title": "finish it", "channel": "work" })),
-    )
-    .await;
-    assert!(status.is_success(), "{status}");
-    let item = h.store.work_ready("work", None).unwrap()[0].item.id.clone();
-
-    let (_, v) = mcp(&h.operator, "work", tool_call("work_close", json!({}))).await;
-    let (err, out) = outcome(&v);
-    assert!(err);
-    assert!(out.to_string().contains("id"), "{out}");
-
-    let (_, v) = mcp(
-        &h.operator,
-        "work",
-        tool_call("work_close", json!({ "id": item, "summary": "done" })),
-    )
-    .await;
-    let (err, out) = outcome(&v);
-    assert!(!err, "{out}");
-    assert_eq!(out["state"], "closed");
-    assert!(
-        log(&h, "work")
-            .await
-            .iter()
-            .any(|e| e["kind"] == "work_closed"),
-        "the close is on the channel's external log"
-    );
-}
-/// An item an external harness records against its worktree joins the
-/// project a session launched on that repository is bound to, so it is in
-/// that project's ready work; a detached HEAD does not matter, since only the
-/// repository does. The item is marked with the harness's lane.
-#[tokio::test]
-async fn an_external_item_named_by_its_worktree_joins_the_project_a_session_there_gets() {
-    state::isolate();
-    let (root, wt) = repo_with_worktree("discover");
+    let (root, wt) = repo_with_worktree("retain-session");
     sh(std::path::Path::new(&wt), "git checkout -q --detach");
     let mut cfg = with_roots(&root);
     cfg.session.worktree_root = root.parent().unwrap().join("worktrees");
@@ -743,7 +698,7 @@ async fn an_external_item_named_by_its_worktree_joins_the_project_a_session_ther
     // The node's own clone of that repository: sessions start from nothing
     // else. Neither has a forge remote here, so each is named by its
     // directory, `repo`, as `identify` falls back to.
-    let clone = state::managed_clone("external-discover");
+    let clone = state::managed_clone("external-retain");
     let session = h
         .manager
         .create_with(
@@ -753,7 +708,6 @@ async fn an_external_item_named_by_its_worktree_joins_the_project_a_session_ther
                 repo_path: clone.to_string_lossy().into_owned(),
                 branch: None,
                 base: None,
-                work_item_id: None,
                 model: "m/a".into(),
                 budget_tokens: Some(1000),
                 initial_prompt: Some("look around".into()),
@@ -787,76 +741,6 @@ async fn an_external_item_named_by_its_worktree_joins_the_project_a_session_ther
         .clone()
         .expect("a launched session has a project");
 
-    let v = mcp_labelled(
-        &h.operator,
-        "work",
-        "repo:planning",
-        tool_call(
-            "work_discover",
-            json!({ "title": "port the tracker", "worktree": wt }),
-        ),
-    )
-    .await;
-    let (err, out) = outcome(&v);
-    assert!(!err, "{out}");
-    assert_eq!(out["project_id"], json!(project), "{out}");
-    let item = h
-        .store
-        .work_get(out["id"].as_str().unwrap())
-        .unwrap()
-        .unwrap();
-    assert_eq!(item.project_id.as_deref(), Some(project.as_str()));
-    assert_eq!(item.discovered_from, None);
-    assert_eq!(item.discovered_by_session, None);
-    assert_eq!(item.discovered_by_lane.as_deref(), Some("repo:planning"));
-    assert!(h.store.project_get(&project).unwrap().is_some());
-    let ready = h.store.work_ready("work", Some(&project)).unwrap();
-    assert!(ready.iter().any(|w| w.item.id == item.id), "{ready:?}");
-    tracon::session::materialize::remove(&session.id);
-}
-
-#[tokio::test]
-async fn an_external_item_named_by_a_worktree_outside_the_roots_is_refused() {
-    state::isolate();
-    let (root, wt) = repo_with_worktree("discover-outside");
-    let elsewhere = root.parent().unwrap().join("elsewhere");
-    std::fs::create_dir_all(&elsewhere).unwrap();
-    let h = harness_with(with_roots(&elsewhere)).await;
-    let (_, v) = mcp(
-        &h.operator,
-        "work",
-        tool_call(
-            "work_discover",
-            json!({ "title": "port the tracker", "worktree": wt }),
-        ),
-    )
-    .await;
-    let (err, out) = outcome(&v);
-    assert!(err);
-    assert!(out.to_string().contains("repo_roots"), "{out}");
-    assert!(h.store.work_ready("work", None).unwrap().is_empty());
-}
-
-/// A fact an external harness retains about a repository is that project's,
-/// named by a worktree as an item is, and is recalled through the same
-/// worktree, not by every caller on the channel.
-#[tokio::test]
-async fn an_external_fact_named_by_its_worktree_is_its_projects() {
-    state::isolate();
-    let (root, wt) = repo_with_worktree("retain");
-    let h = harness_with(with_roots(&root)).await;
-    let (_, v) = mcp(
-        &h.operator,
-        "work",
-        tool_call(
-            "work_discover",
-            json!({ "title": "find the project", "worktree": wt }),
-        ),
-    )
-    .await;
-    let project = outcome(&v).1["project_id"].clone();
-    assert!(project.is_string(), "{v}");
-
     let (_, v) = mcp(
         &h.operator,
         "work",
@@ -874,7 +758,38 @@ async fn an_external_fact_named_by_its_worktree_is_its_projects() {
         .unwrap()
         .unwrap();
     assert_eq!(m.scope, "project");
-    assert_eq!(m.scope_ref.as_deref(), project.as_str());
+    assert_eq!(m.scope_ref.as_deref(), Some(project.as_str()));
+    assert!(h.store.project_get(&project).unwrap().is_some());
+    tracon::session::materialize::remove(&session.id);
+}
+
+/// A fact an external harness retains about a repository is that project's,
+/// named by a worktree, and is recalled through the same
+/// worktree, not by every caller on the channel.
+#[tokio::test]
+async fn an_external_fact_named_by_its_worktree_is_its_projects() {
+    state::isolate();
+    let (root, wt) = repo_with_worktree("retain");
+    let h = harness_with(with_roots(&root)).await;
+    let (_, v) = mcp(
+        &h.operator,
+        "work",
+        tool_call(
+            "retain",
+            json!({ "kind": "fact", "body": "checks run with just check", "confidence": 0.9, "worktree": wt }),
+        ),
+    )
+    .await;
+    let (err, out) = outcome(&v);
+    assert!(!err, "{out}");
+    let m = h
+        .store
+        .memory_get(out["id"].as_str().unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(m.scope, "project");
+    let project = m.scope_ref.expect("a project");
+    assert!(h.store.project_get(&project).unwrap().is_some());
 
     let recalled = |v: &Value| {
         outcome(v)
@@ -896,30 +811,6 @@ async fn an_external_fact_named_by_its_worktree_is_its_projects() {
     )
     .await;
     assert!(!recalled(&v), "{v}");
-}
-
-/// Without a worktree an external item belongs to the whole channel, and an
-/// unlabelled harness is still marked as one, not taken for the operator.
-#[tokio::test]
-async fn an_external_item_without_a_worktree_has_no_project() {
-    state::isolate();
-    let h = harness_with(enabled()).await;
-    let (_, v) = mcp(
-        &h.operator,
-        "work",
-        tool_call("work_discover", json!({ "title": "port the tracker" })),
-    )
-    .await;
-    let (err, out) = outcome(&v);
-    assert!(!err, "{out}");
-    assert_eq!(out["project_id"], Value::Null, "{out}");
-    let item = h
-        .store
-        .work_get(out["id"].as_str().unwrap())
-        .unwrap()
-        .unwrap();
-    assert_eq!(item.project_id, None);
-    assert_eq!(item.discovered_by_lane.as_deref(), Some("external"));
 }
 
 /// Ask for something the operator decides: the call answers at once with an
@@ -2546,335 +2437,6 @@ async fn a_past_jira_approval_displays_as_source() {
     assert_eq!(v["prose_fields"], json!(["description"]));
     assert!(v.get("render_error").is_none(), "{v}");
     assert!(v.get("rendered").is_none(), "{v}");
-}
-
-/// Seed an item on `channel` through the operator's API and return its id.
-async fn seed(h: &Harness, channel: &str, body: Value) -> String {
-    let mut body = body;
-    body["channel"] = json!(channel);
-    let (status, v) = call(&h.operator, "POST", "/api/work", Some(body)).await;
-    assert!(status.is_success(), "{status} {v}");
-    v["id"].as_str().unwrap().to_string()
-}
-
-/// Ask for a ledger write, allow it, and return what it settled as.
-async fn allowed(h: &Harness, name: &str, args: Value) -> Value {
-    let id = ask(h, name, args).await;
-    let (status, _) = answer(h, &id, json!({ "option_id": "allow_once" })).await;
-    assert_eq!(status, StatusCode::OK);
-    settled(h, &id).await
-}
-
-/// The ledger reads run unattended and stay on the caller's channel; a
-/// rewrite and a delete are each put to the operator first, and priorities
-/// are read and written by the names the node gives them.
-#[tokio::test]
-async fn an_agent_reads_rewrites_and_deletes_items_on_its_own_channel() {
-    state::isolate();
-    let h = harness_with(enabled()).await;
-    let plain = seed(
-        &h,
-        "work",
-        json!({ "title": "tidy the docs", "body": "the readme" }),
-    )
-    .await;
-    let urgent = seed(
-        &h,
-        "work",
-        json!({ "title": "fix the outage", "body": "lists past 100 vanish", "priority": 4 }),
-    )
-    .await;
-    let elsewhere = seed(&h, "other", json!({ "title": "not yours" })).await;
-    // Nobody named a priority, so the node's default did.
-    assert_eq!(h.store.work_get(&plain).unwrap().unwrap().priority, 2);
-
-    let (_, v) = mcp(&h.operator, "work", tool_call("work_list", json!({}))).await;
-    let (err, out) = outcome(&v);
-    assert!(!err, "{out}");
-    assert_eq!(out["total"], 2, "{out}");
-    assert_eq!(
-        out["items"][0]["id"],
-        json!(urgent),
-        "higher runs first: {out}"
-    );
-    assert_eq!(out["items"][0]["priority_name"], "Urgent");
-    assert_eq!(out["items"][1]["priority_name"], "Planned");
-    assert!(out["items"][0].get("body").is_none(), "{out}");
-    assert_eq!(out["priority_levels"][0]["name"], "Urgent");
-
-    let (_, v) = mcp(
-        &h.operator,
-        "work",
-        tool_call("work_list", json!({ "query": "README" })),
-    )
-    .await;
-    let (_, out) = outcome(&v);
-    assert_eq!(out["total"], 1, "{out}");
-    assert_eq!(out["items"][0]["id"], json!(plain));
-
-    let (_, v) = mcp(
-        &h.operator,
-        "work",
-        tool_call("work_show", json!({ "id": &urgent[..8] })),
-    )
-    .await;
-    let (err, out) = outcome(&v);
-    assert!(!err, "{out}");
-    assert_eq!(out["id"], json!(urgent));
-    assert_eq!(out["body"], "lists past 100 vanish");
-    assert_eq!(out["state"], "ready");
-
-    // Another channel's item is not this caller's to read or change.
-    let (_, v) = mcp(
-        &h.operator,
-        "work",
-        tool_call("work_show", json!({ "id": elsewhere })),
-    )
-    .await;
-    let (err, out) = outcome(&v);
-    assert!(err, "{out}");
-    let out = allowed(
-        &h,
-        "work_update",
-        json!({ "id": elsewhere, "title": "mine now" }),
-    )
-    .await;
-    assert_eq!(out["state"], "failed", "{out}");
-    assert_eq!(
-        h.store.work_get(&elsewhere).unwrap().unwrap().title,
-        "not yours"
-    );
-
-    // A rewrite waits for the operator, then lands by name.
-    let id = ask(
-        &h,
-        "work_update",
-        json!({ "id": &plain[..8], "priority": "backlog", "body": "the readme and the guide", "deps": [&urgent[..8]] }),
-    )
-    .await;
-    let card = h
-        .store
-        .open_permission_views()
-        .unwrap()
-        .into_iter()
-        .find(|p| p.id == id)
-        .expect("a card for it");
-    // The prefix is resolved before the operator is asked, so the card
-    // names the task the call will change.
-    assert!(
-        card.title
-            .starts_with(&format!("work_update {}", tracon::names::task(&plain))),
-        "{}",
-        card.title
-    );
-    let item = h.store.work_get(&plain).unwrap().unwrap();
-    assert_eq!(item.priority, 2, "nothing ran before the operator answered");
-    let (status, _) = answer(&h, &id, json!({ "option_id": "allow_once" })).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(settled(&h, &id).await["state"], "succeeded");
-    let item = h.store.work_get(&plain).unwrap().unwrap();
-    assert_eq!(item.priority, 1);
-    assert_eq!(item.body, "the readme and the guide");
-    assert_eq!(item.deps, vec![urgent.clone()]);
-
-    // An item cannot wait on itself, or on one that is not there.
-    let out = allowed(&h, "work_update", json!({ "id": plain, "deps": [plain] })).await;
-    assert_eq!(out["state"], "failed", "{out}");
-    let out = allowed(
-        &h,
-        "work_update",
-        json!({ "id": plain, "deps": ["ffffffffff"] }),
-    )
-    .await;
-    assert_eq!(out["state"], "failed", "{out}");
-
-    // Closed, then reopened.
-    let out = allowed(
-        &h,
-        "work_update",
-        json!({ "id": urgent, "state": "closed" }),
-    )
-    .await;
-    assert_eq!(out["state"], "succeeded", "{out}");
-    assert_eq!(h.store.work_get(&urgent).unwrap().unwrap().state, "closed");
-    let out = allowed(&h, "work_update", json!({ "id": urgent, "state": "open" })).await;
-    assert_eq!(out["state"], "succeeded", "{out}");
-    assert_eq!(h.store.work_get(&urgent).unwrap().unwrap().state, "open");
-
-    let out = allowed(&h, "work_delete", json!({ "id": &plain[..8] })).await;
-    assert_eq!(out["state"], "succeeded", "{out}");
-    assert!(h.store.work_get(&plain).unwrap().is_none());
-}
-
-/// Items are grouped by project: an item named by a worktree joins that
-/// repository's project, `/api/projects` counts what each project holds, and
-/// an agent narrows the ledger or moves an item by the project's name.
-#[tokio::test]
-async fn items_are_grouped_and_moved_by_project_name() {
-    state::isolate();
-    let (root, wt) = repo_with_worktree("projects");
-    let h = harness_with(with_roots(&root)).await;
-    let (_, v) = mcp(
-        &h.operator,
-        "work",
-        tool_call(
-            "work_discover",
-            json!({ "title": "in the repo", "worktree": wt }),
-        ),
-    )
-    .await;
-    let (err, out) = outcome(&v);
-    assert!(!err, "{out}");
-    let in_repo = out["id"].as_str().unwrap().to_string();
-    let project = out["project_id"].as_str().unwrap().to_string();
-    let loose = seed(&h, "work", json!({ "title": "loose" })).await;
-
-    let (_, v) = call(&h.operator, "GET", "/api/projects?channel=work", None).await;
-    assert_eq!(v["projects"][0]["id"], json!(project), "{v}");
-    assert_eq!(v["projects"][0]["name"], "repo", "{v}");
-    assert_eq!(v["projects"][0]["open"], 1, "{v}");
-    assert_eq!(v["none"]["open"], 1, "{v}");
-
-    let (_, v) = mcp(
-        &h.operator,
-        "work",
-        tool_call("work_list", json!({ "project": "repo" })),
-    )
-    .await;
-    let (_, out) = outcome(&v);
-    assert_eq!(out["total"], 1, "{out}");
-    assert_eq!(out["items"][0]["id"], json!(in_repo));
-    assert_eq!(out["items"][0]["project"]["name"], "repo");
-    let (_, v) = mcp(
-        &h.operator,
-        "work",
-        tool_call("work_list", json!({ "worktree": wt })),
-    )
-    .await;
-    let (_, out) = outcome(&v);
-    assert_eq!(out["items"][0]["id"], json!(in_repo), "{out}");
-    let (_, v) = mcp(
-        &h.operator,
-        "work",
-        tool_call("work_list", json!({ "project": "none" })),
-    )
-    .await;
-    let (_, out) = outcome(&v);
-    assert_eq!(out["total"], 1, "{out}");
-    assert_eq!(out["items"][0]["id"], json!(loose));
-
-    let out = allowed(&h, "work_update", json!({ "id": loose, "project": "repo" })).await;
-    assert_eq!(out["state"], "succeeded", "{out}");
-    assert_eq!(
-        h.store
-            .work_get(&loose)
-            .unwrap()
-            .unwrap()
-            .project_id
-            .as_deref(),
-        Some(project.as_str())
-    );
-    let out = allowed(&h, "work_update", json!({ "id": loose, "project": "none" })).await;
-    assert_eq!(out["state"], "succeeded", "{out}");
-    assert_eq!(h.store.work_get(&loose).unwrap().unwrap().project_id, None);
-
-    // The operator's search narrows the same way.
-    let (_, v) = call(&h.operator, "GET", "/api/work?channel=work&q=LOOSE", None).await;
-    assert_eq!(v["items"].as_array().unwrap().len(), 1, "{v}");
-    let (_, v) = call(
-        &h.operator,
-        "GET",
-        "/api/work?channel=work&project_id=none",
-        None,
-    )
-    .await;
-    assert_eq!(v["items"].as_array().unwrap().len(), 1, "{v}");
-}
-
-/// A session's item takes the session's project when it has none, and while
-/// a session works on it an outside caller can neither close nor delete it.
-#[tokio::test]
-async fn an_item_in_use_takes_its_sessions_project_and_is_not_closed_or_deleted_from_outside() {
-    state::isolate();
-    let mut cfg = enabled();
-    let clone = state::managed_clone("external-held");
-    cfg.session.worktree_root = clone.parent().unwrap().join("worktrees");
-    let h = harness_with(cfg).await;
-    h.store
-        .put_node(&support::rows::node_row("n1", "external"))
-        .unwrap();
-    let item = seed(&h, "work", json!({ "title": "held" })).await;
-    let session = h
-        .manager
-        .create_with(
-            tracon::session::NewSession {
-                origin: None,
-                channel: "work".into(),
-                repo_path: clone.to_string_lossy().into_owned(),
-                branch: None,
-                base: None,
-                work_item_id: Some(item.clone()),
-                model: "m/a".into(),
-                budget_tokens: Some(1000),
-                initial_prompt: None,
-                node_id: None,
-                phase: tracon::session::Phase::Plan,
-                review_id: None,
-                base_sha: None,
-                workspace_id: None,
-                parent_session: None,
-                continued_from: None,
-                forked_from: None,
-                harness: None,
-                on_exhaustion: None,
-                told_reviews: Vec::new(),
-                execute_on: None,
-                started_by: Default::default(),
-                sessions_budget_tokens: None,
-                also_read: None,
-                request_id: None,
-                project_id: None,
-            },
-            Arc::new(support::fake::FakeAdapter {
-                tx: Arc::new(tokio::sync::Mutex::new(None)),
-                tokens: Arc::new(tokio::sync::Mutex::new(0)),
-            }),
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        h.store.work_get(&item).unwrap().unwrap().project_id,
-        session.project_id,
-        "the item takes the project its session runs in"
-    );
-
-    let (_, v) = mcp(
-        &h.operator,
-        "work",
-        tool_call("work_close", json!({ "id": item })),
-    )
-    .await;
-    let (err, out) = outcome(&v);
-    assert!(
-        err && out.to_string().contains("the operator closes it"),
-        "{out}"
-    );
-    let out = allowed(&h, "work_update", json!({ "id": item, "state": "closed" })).await;
-    assert_eq!(out["state"], "failed", "{out}");
-    let out = allowed(&h, "work_delete", json!({ "id": item })).await;
-    assert_eq!(out["state"], "failed", "{out}");
-    // Rewording an item in use is fine: the session keeps it.
-    let out = allowed(
-        &h,
-        "work_update",
-        json!({ "id": item, "title": "held, renamed" }),
-    )
-    .await;
-    assert_eq!(out["state"], "succeeded", "{out}");
-    let now = h.store.work_get(&item).unwrap().unwrap();
-    assert_eq!(now.state, "open");
-    assert_eq!(now.title, "held, renamed");
-    tracon::session::materialize::remove(&session.id);
 }
 
 /// SQL is the `sql-review` plugin's: the shipped agreements (bundle v25 on)

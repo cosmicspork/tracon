@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 use tracon_sync::ChangeOp;
 
 use crate::{
+    config::Config,
     corpus,
     mcp::{CallContext, SessionAccess},
     store::{
@@ -258,7 +259,7 @@ pub async fn call(
         .map(str::trim)
         .filter(|s| !s.is_empty());
     // A session's project is the one it was launched on; a harness outside
-    // the boundary names one by a worktree of it, as `work_discover` does.
+    // the boundary names one by a worktree of it.
     let project_id = match (ctx.is_external(), worktree) {
         (false, Some(_)) if ctx.is_remote() => {
             return Err(
@@ -272,9 +273,9 @@ pub async fn call(
                         this session's project is the one it was launched on"
                 .into())
         }
-        (true, Some(path)) => Some(
-            super::work::external_project(&tools.cfg, &access.store, &ctx.channel, path).await?,
-        ),
+        (true, Some(path)) => {
+            Some(external_project(&tools.cfg, &access.store, &ctx.channel, path).await?)
+        }
         (true, None) => None,
         (false, None) => ctx
             .session_id()
@@ -456,6 +457,42 @@ pub async fn call(
         }
         other => Err(format!("no tool named {other}")),
     }
+}
+
+/// The project a harness outside the boundary means by `path`: the
+/// repository of that worktree, found as `submit_review` finds it and named as
+/// a session launched on it would name it, so its memories sit with theirs.
+async fn external_project(
+    cfg: &Config,
+    store: &crate::store::Store,
+    channel: &str,
+    path: &str,
+) -> Result<String, String> {
+    let roots: Vec<_> = cfg
+        .external
+        .repo_roots
+        .iter()
+        .map(|r| crate::config::expand_home(r))
+        .collect();
+    let (_, repo) = crate::review::locate_repo(path, &roots)
+        .await
+        .map_err(|e| e.to_string())?;
+    let (id, name, remote) = corpus::project::identify(
+        channel,
+        std::path::Path::new(&repo),
+        &cfg.live().publish.git,
+    )
+    .await;
+    store
+        .project_put(&crate::store::ProjectRow {
+            id: id.clone(),
+            channel: channel.to_string(),
+            name,
+            remote_url: remote,
+            created_ms: crate::store::now_ms(),
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(id)
 }
 
 #[cfg(test)]

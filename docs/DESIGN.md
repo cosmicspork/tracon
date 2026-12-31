@@ -38,7 +38,7 @@ listed with it.
    *Decides:* the diff editor is never rendered on the phone; everything else is
    un-gated, with 16px inputs and stacked layouts under 700px. (This principle
    originally read "the phone directs; it does not edit" and was over-applied to
-   work-item creation, provider sign-in, and enrollment — all read-decide-send jobs.
+   provider sign-in, and enrollment — all read-decide-send jobs.
    Reversed in the anywhere batch; the OAuth paste-back in particular belongs on the
    device where the password manager lives.)
 
@@ -73,7 +73,6 @@ cannot act.
 | Read a diff, return approve / reject | yes | yes | yes |
 | Edit a diff and send it back | yes | no | no — told where to |
 | Start a session (repo pick, model preselect) | yes | no | yes |
-| Add a work item | yes | no | yes |
 | Send a prompt into a running session | yes | no | yes |
 | Read session output as it streams | yes | no | yes |
 | Open the session's native harness view | yes, own window | no | yes, in-app frame |
@@ -123,10 +122,6 @@ paste what it gives you back" — the paste-back on every surface), failed (reas
 try again), disconnected. A peer's cards render from its hello with the same acts;
 the sign-in URL from a peer's ack shows immediately, ahead of the mirror.
 
-**Work item** — ready (in the deterministic order), blocked (named blockers; cannot
-be picked), in session (linked), closed (folds), discovered-from (shows the parent
-and the session that found it).
-
 **Channel** — under ceiling (plain), near (warn above 80%), at (critical; new
 sessions refused with that reason — the 429 shown before the click).
 
@@ -145,9 +140,7 @@ over-cap block approve rather than warn. An edit replaces the verdict — it *is
 request for changes.
 
 **Start a session.** Channel (under its ceiling) → repository (recents, managed
-clones, browse-a-forge, or a typed path) → optionally a work item from the ready
-list (picking one gates its `execute` phase on the item's plan being written, unless
-the channel binding waives it; naming none starts a plain, item-free session) →
+clones, browse-a-forge, or a typed path) →
 model (optional — a name here wins as `explicit`; empty falls through the
 channel's phase binding, then the channel's own binding, then the node's model
 catalogue, and the interface shows which source won; the last used is

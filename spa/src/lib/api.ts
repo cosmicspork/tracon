@@ -60,6 +60,7 @@ import type {
   NodeInfo,
   OperatorIssue,
   OperatorQuestion,
+  Project,
   Promotion,
   PromotionItem,
   PromotionVerdict,
@@ -90,10 +91,7 @@ import type {
   RecordsWaiting,
   TransferWaiting,
   TransferStage,
-  WorkItem,
   WorkLinks,
-  WorkView,
-  Project,
   UsageTotal,
   FilesSync,
   ManifestView,
@@ -154,9 +152,6 @@ export class ApiError extends Error {
   constructor(
     public status: number,
     message: string,
-    /** A compose that wrote the item but could not start the session names it
-        here, so the interface can say where the operator's words went. */
-    public workItemId?: string,
     /** A 422 that names what to fix, field by field. */
     public fields?: AnswerProblem[],
     /** What kind of refusal this is, where the node says: `step_up_required`
@@ -216,7 +211,6 @@ export function setStepUpHandler(handler: StepUpHandler | null): void {
 
 interface ErrorBody {
   error?: { message?: string; fields?: AnswerProblem[]; kind?: string; reason?: string }
-  work_item_id?: string
   step_up?: StepUp
 }
 
@@ -307,7 +301,7 @@ export async function call<T>(method: string, path: string, body?: unknown): Pro
       continue
     }
     const fields = Array.isArray(json?.error?.fields) ? json.error.fields : undefined
-    throw new ApiError(res.status, message, json?.work_item_id, fields, json?.error?.kind, json?.error?.reason)
+    throw new ApiError(res.status, message, fields, json?.error?.kind, json?.error?.reason)
   }
 }
 
@@ -498,12 +492,10 @@ export const api = {
   preparationPreview: (repo: string) =>
     call<PreparationPreview>('GET', `/api/preparation?repo=${encodeURIComponent(repo)}`),
   /** What investigating, verifying and publishing from `repo` would lack. */
-  readiness: (channel: string, repo: string, workItem?: string | null) =>
+  readiness: (channel: string, repo: string) =>
     call<RepoReadiness>(
       'GET',
-      `/api/readiness?channel=${encodeURIComponent(channel)}&repo=${encodeURIComponent(repo)}${
-        workItem ? `&work_item=${encodeURIComponent(workItem)}` : ''
-      }`,
+      `/api/readiness?channel=${encodeURIComponent(channel)}&repo=${encodeURIComponent(repo)}`,
     ),
   // Page through the whole history: a long session has more events than one
   // request returns, and stopping at a fixed cap would show the oldest events
@@ -530,7 +522,6 @@ export const api = {
     workspace_id?: string
     branch?: string
     base?: string
-    work_item_id?: string
     model?: string
     budget_tokens?: number
     initial_prompt?: string
@@ -551,33 +542,12 @@ export const api = {
     request_id?: string
   }) => call<Session>('POST', '/api/sessions', spec),
   /** Continue an ended or suspended session from its workspace: in place where a restart, an
-   *  exhausted provider or a dead harness cut it off, else a new session on its workspace, branch
-   *  and task. After a written plan, that new session executes it. `execute_on` picks a runtime. */
+   *  exhausted provider or a dead harness cut it off, else a new session on its workspace and
+   *  branch. After a written plan, that new session executes it. `execute_on` picks a runtime. */
   continueSession: (id: string, body?: { model?: string; harness?: string; execute_on?: string }) =>
     call<Session>('POST', `/api/sessions/${id}/continue`, body),
-  /** What a task, or a session's task or lineage, is linked to. */
-  workLinks: (id: string) => call<WorkLinks>('GET', `/api/work/${id}/links`),
+  /** What a session's lineage is linked to. */
   sessionLinks: (id: string) => call<WorkLinks>('GET', `/api/sessions/${id}/links`),
-  /** Close the task, whatever its state: the item closes and any session holding it ends. */
-  closeTask: (id: string) => call<WorkItem>('POST', `/api/work/${id}/close`),
-  /** One prompt: the work item and the session that starts on it. */
-  compose: (c: {
-    channel: string
-    title: string
-    body?: string
-    repo_path: string
-    workspace_id?: string
-    branch?: string
-    base?: string
-    phase?: 'plan' | 'execute'
-    model?: string
-    budget_tokens?: number
-    node_id?: string
-    /** One runtime the node offers; absent lets its placement rules decide. */
-    execute_on?: string
-    harness?: string
-    origin?: string
-  }) => call<{ work: WorkView; session: Session }>('POST', '/api/compose', c),
   /** Put an ended session away, or bring it back. Nothing is deleted. */
   archiveSession: (id: string) => call<Session>('POST', `/api/sessions/${id}/archive`),
   unarchiveSession: (id: string) => call<Session>('POST', `/api/sessions/${id}/unarchive`),
@@ -1139,14 +1109,6 @@ export const api = {
       `/api/nodes/${nodeId}/providers/${name}/disconnect`,
       confirm || signIn ? { ...(confirm ? { confirm } : {}), ...(signIn ? { sign_in: signIn } : {}) } : undefined,
     ),
-  // The work ledger.
-  work: (channel: string, opts: { project_id?: string; state?: string; q?: string } = {}) => {
-    const q = new URLSearchParams({ channel })
-    if (opts.project_id) q.set('project_id', opts.project_id)
-    if (opts.state) q.set('state', opts.state)
-    if (opts.q) q.set('q', opts.q)
-    return call<{ items: WorkView[] }>('GET', `/api/work?${q}`)
-  },
   /** Every operator name, on one channel or all. */
   names: (channel?: string) =>
     call<{ names: OperatorName[] }>('GET', `/api/names${channel ? `?${new URLSearchParams({ channel })}` : ''}`),
@@ -1169,31 +1131,8 @@ export const api = {
     if (res.status === 404 || res.ok) return {}
     throw new ApiError(res.status, body?.error?.message ?? failureText(res.status, res.statusText, ''))
   },
-  /** The channel's projects by name, and how many items have none. */
-  projects: (channel: string) =>
-    call<{ projects: Project[]; none: { open: number; total: number } }>('GET', `/api/projects?${new URLSearchParams({ channel })}`),
-  workItem: (id: string) =>
-    call<{
-      item: WorkView | null
-      sessions: Session[]
-      discovered: { id: string; title: string; state: string }[]
-    }>('GET', `/api/work/${id}`),
-  addWork: (w: { channel: string; title: string; body?: string; deps?: string[]; priority?: number; project_id?: string; discovered_from?: string }) =>
-    call<WorkItem>('POST', '/api/work', w),
-  /** Only the fields given change; `project_id: null` takes the item out of its project. */
-  putWork: (
-    id: string,
-    patch: {
-      title?: string
-      body?: string
-      deps?: string[]
-      priority?: number
-      state?: 'open' | 'closed'
-      project_id?: string | null
-    },
-  ) =>
-    call<WorkItem>('PUT', `/api/work/${id}`, patch),
-  deleteWork: (id: string) => call<void>('DELETE', `/api/work/${id}`),
+  /** The repositories the node knows on a channel. */
+  projects: (channel: string) => call<{ projects: Project[] }>('GET', `/api/projects?${new URLSearchParams({ channel })}`),
   /** The newest subscription limit snapshot per channel and provider since `sinceMs`. */
   codexLimits: (sinceMs: number) =>
     call<{ codex_limits?: CodexLimits[] }>('GET', `/api/usage?since_ms=${sinceMs}`).then((d) => d.codex_limits ?? []),

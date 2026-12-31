@@ -1059,7 +1059,7 @@ async fn a_channel_at_its_daily_ceiling_is_refused_and_told_once_per_session() {
             .header("host", "127.0.0.1:7420")
             .header("content-type", "application/json")
             .body(Body::from(
-                json!({"channel": "work", "repo_path": "/r", "model": "m", "work_item_id": "x", "phase": "plan"}).to_string(),
+                json!({"channel": "work", "repo_path": "/r", "model": "m", "initial_prompt": "x", "phase": "plan"}).to_string(),
             ))
             .unwrap();
         let res = app.oneshot(req).await.unwrap();

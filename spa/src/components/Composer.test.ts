@@ -111,13 +111,12 @@ test.skipIf(!browser)('on a desktop the bar is one row with drawn arrows, and a 
 import { startBlock, startLabel } from '../lib/composerStart'
 
 const free = { offline: false, atCeiling: false, hasRepo: true, coordinator: false, notWorkable: null, prepBlocked: null }
-const plain = { busy: false, scheduling: false, item: false, coordinator: false, phase: 'execute', structured: false }
+const plain = { busy: false, scheduling: false, coordinator: false, structured: false }
 
 test('the label names the action, never a reason it is disabled', () => {
   expect(startLabel(plain)).toBe('Start')
   expect(startLabel({ ...plain, busy: true })).toBe('Starting…')
   expect(startLabel({ ...plain, scheduling: true })).toBe('Save schedule')
-  expect(startLabel({ ...plain, item: true })).toBe('Start execute')
   expect(startLabel({ ...plain, structured: true })).toBe('Plan it')
 })
 

@@ -35,8 +35,8 @@
     }
   })
 
-  const noun = $derived(lookup.kind === 'task' ? 'task' : lookup.kind)
-  const list = $derived(lookup.kind === 'task' ? '/tasks' : lookup.kind === 'session' ? '/sessions' : '/')
+  const noun = $derived(lookup.kind)
+  const list = $derived(lookup.kind === 'session' ? '/sessions' : '/')
 </script>
 
 {#if candidates}

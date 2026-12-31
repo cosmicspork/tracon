@@ -184,25 +184,7 @@ async fn approvals_and_tokens_per_accepted_change_are_numbers_you_can_read() {
     state::isolate();
     let store = Arc::new(Store::open_in_memory().unwrap());
     store.ensure_peer_node("n1").unwrap();
-    let item = tracon::corpus::work::create(
-        &store,
-        &Bus::new(),
-        "n1",
-        tracon::corpus::work::NewWork {
-            channel: "work".into(),
-            project_id: None,
-            title: "Ship".into(),
-            body: "the thing".into(),
-            deps: vec![],
-            priority: 0,
-            discovered_from: None,
-            discovered_by_session: None,
-            discovered_by_lane: None,
-            origin_plugin: None,
-            origin_ref: None,
-        },
-    )
-    .unwrap();
+    let item = support::rows::stored_task(&store, "work", "Ship", "the thing");
     // Two accepted changes (one with a review session), one rejected.
     for (s, phase, it) in [
         ("e1", "execute", Some(item.id.as_str())),
@@ -802,25 +784,7 @@ fn a_session_row_says_what_the_session_was_for_and_how_its_change_was_judged() {
     state::isolate();
     let store = Store::open_in_memory().unwrap();
     store.ensure_peer_node("n1").unwrap();
-    let item = tracon::corpus::work::create(
-        &store,
-        &Bus::new(),
-        "n1",
-        tracon::corpus::work::NewWork {
-            channel: "work".into(),
-            project_id: None,
-            title: "Ship the export".into(),
-            body: String::new(),
-            deps: vec![],
-            priority: 0,
-            discovered_from: None,
-            discovered_by_session: None,
-            discovered_by_lane: None,
-            origin_plugin: None,
-            origin_ref: None,
-        },
-    )
-    .unwrap();
+    let item = support::rows::stored_task(&store, "work", "Ship the export", "");
     store
         .insert_session(&session("e1", "work", "execute", Some(item.id.as_str())))
         .unwrap();

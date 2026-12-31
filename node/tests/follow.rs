@@ -104,7 +104,7 @@ fn review(node: &str) -> ReviewRow {
         base_ref: "main".into(),
         added: 1,
         removed: 0,
-        state: "published".into(),
+        state: "approved".into(),
         verdict_reason: None,
         publish_result: None,
         claimed_ms: None,
@@ -218,45 +218,16 @@ async fn a_published_request_is_followed_until_it_closes() {
     );
 }
 
-async fn mcp(app: &axum::Router, sid: &str, token: &str, name: &str, args: Value) -> Value {
-    use tower::ServiceExt;
-    let body = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":args}});
-    let req = axum::http::Request::builder()
-        .method("POST")
-        .uri(format!("/mcp/{sid}"))
-        .header("content-type", "application/json")
-        .header("authorization", format!("Bearer {token}"))
-        .body(axum::body::Body::from(body.to_string()))
-        .unwrap();
-    let res = app.clone().oneshot(req).await.unwrap();
-    let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
-        .await
-        .unwrap();
-    let v: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-    let text = v["result"]["content"][0]["text"].as_str().unwrap_or("");
-    serde_json::from_str(text).unwrap_or(json!({ "raw": text }))
-}
-
 const URL: &str = "https://github.test/owner/name/pull/7";
 
-/// A forge serving PR 7 open, a session `s1` holding a new item, and its
+/// A forge serving PR 7 open, a session `s1`, and its
 /// review published as `p1`, carrying candidate `c1`, as approval leaves it.
-async fn published_item() -> (
-    support::harness::Harness,
-    Shared,
-    tracon_sync::work::WorkItem,
-) {
-    published_item_as(|_| {}).await
+async fn published() -> (support::harness::Harness, Shared) {
+    published_as(|_| {}).await
 }
 
-/// [`published_item`], with the review as `edit` leaves it.
-async fn published_item_as(
-    edit: impl FnOnce(&mut ReviewRow),
-) -> (
-    support::harness::Harness,
-    Shared,
-    tracon_sync::work::WorkItem,
-) {
+/// [`published`], with the review as `edit` leaves it.
+async fn published_as(edit: impl FnOnce(&mut ReviewRow)) -> (support::harness::Harness, Shared) {
     let h = harness().await;
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap().to_string();
@@ -276,37 +247,16 @@ async fn published_item_as(
         },
     );
     let node = h.manager.node_id().to_string();
-    let item = tracon::corpus::work::create(
-        &h.store,
-        &h.bus,
-        &node,
-        tracon::corpus::work::NewWork {
-            channel: "personal".into(),
-            project_id: None,
-            title: "Ship the thing".into(),
-            body: String::new(),
-            deps: vec![],
-            priority: 0,
-            discovered_from: None,
-            discovered_by_session: None,
-            discovered_by_lane: None,
-            origin_plugin: None,
-            origin_ref: None,
-        },
-    )
-    .unwrap();
-    let mut session = session_row("s1", &node, "personal");
-    session.work_item_id = Some(item.id.clone());
+    let session = session_row("s1", &node, "personal");
     h.store.insert_session(&session).unwrap();
     let mut row = review(&node);
     edit(&mut row);
     h.store.insert_review(&row).unwrap();
     open_publication(&h, "p1", "c1");
-    (h, forge, item)
+    (h, forge)
 }
 
-/// A publication of review `r1` that opened PR 7, and the item marked
-/// published with its candidate, as approving it does.
+/// A publication of review `r1` that opened PR 7, as approving it does.
 fn open_publication(h: &support::harness::Harness, id: &str, candidate: &str) {
     open_publication_at(h, id, candidate, "abc")
 }
@@ -331,72 +281,6 @@ fn open_publication_at(h: &support::harness::Harness, id: &str, candidate: &str,
         })
         .unwrap();
     h.store.publication_opened(id, URL).unwrap();
-    let item = h
-        .store
-        .get_session("s1")
-        .unwrap()
-        .unwrap()
-        .work_item_id
-        .unwrap();
-    tracon::corpus::work::record_published(&h.store, &h.bus, &node, &item, URL, candidate).unwrap();
-}
-
-/// A plain coding task ends at merge: published, it reads as waiting on the
-/// merge (to the work views and to agents); merged, it closes and the
-/// session holding it is told, with no step left for the operator.
-#[tokio::test]
-async fn a_merge_closes_the_task_it_published() {
-    let (h, forge, item) = published_item().await;
-    let token = h
-        .manager
-        .register_tool_token_for_test("s1", "personal")
-        .await;
-
-    assert!(tracon::follow::tick(&h.tools).await.is_empty());
-    let open = h.store.work_get(&item.id).unwrap().unwrap();
-    assert_eq!(open.state, "open", "publishing does not close it");
-    assert_eq!(open.change_state.as_deref(), Some("published"));
-    assert_eq!(open.change_url.as_deref(), Some(URL));
-    assert_eq!(open.landing(), Some(tracon_sync::work::Landing::Merge));
-
-    // The agent reads the published-but-unmerged state.
-    let shown = mcp(&h.harness, "s1", &token, "work_show", json!({})).await;
-    assert!(shown.get("acceptance").is_none(), "{shown}");
-    assert!(shown["change"].get("accepted").is_none(), "{shown}");
-    assert_eq!(shown["change"]["url"], URL, "{shown}");
-    assert_eq!(shown["change"]["state"], "published", "{shown}");
-    assert_eq!(shown["change"]["awaiting"], "merge", "{shown}");
-    let listed = mcp(
-        &h.harness,
-        "s1",
-        &token,
-        "work_list",
-        json!({ "state": "published" }),
-    )
-    .await;
-    assert_eq!(listed["items"][0]["id"], item.id, "{listed}");
-    assert_eq!(
-        listed["items"][0]["change"]["awaiting"], "merge",
-        "{listed}"
-    );
-    // And so does the operator's ledger.
-    let (_, v) = support::http::call(&h.operator, "GET", "/api/work?channel=personal", None).await;
-    assert_eq!(v["items"][0]["change_state"], "published", "{v}");
-
-    set(&forge, false, "closed", true, 0, "success");
-    tracon::follow::tick(&h.tools).await;
-    let closed = h.store.work_get(&item.id).unwrap().unwrap();
-    assert_eq!(closed.state, "closed", "the merge closed it");
-    assert_eq!(closed.change_state.as_deref(), Some("merged"));
-    assert_eq!(closed.closed_by_session, None);
-    let said: Vec<String> = h
-        .store
-        .events_after("s1", 0, 500)
-        .unwrap()
-        .into_iter()
-        .map(|e| e.kind)
-        .collect();
-    assert!(said.iter().any(|k| k == "work_closed"), "{said:?}");
 }
 
 /// The state and end reason `id` has.
@@ -412,11 +296,10 @@ fn suspend(h: &support::harness::Harness, id: &str) {
         .unwrap();
 }
 
-/// A merge ends the session holding the item it closes, as `merged` rather
-/// than as an operator's close.
+/// A merge ends the session that published it.
 #[tokio::test]
-async fn a_merge_ends_the_session_holding_its_task() {
-    let (h, forge, _) = published_item().await;
+async fn a_merge_ends_the_session_that_published_it() {
+    let (h, forge) = published().await;
     suspend(&h, "s1");
     tracon::follow::tick(&h.tools).await;
     assert_eq!(ended(&h, "s1"), ("suspended".into(), None));
@@ -426,18 +309,18 @@ async fn a_merge_ends_the_session_holding_its_task() {
     assert_eq!(ended(&h, "s1"), ("closed".into(), Some("merged".into())));
 }
 
-/// With no item, the session carrying the work now ends: the last that
+/// The session carrying the work now ends: the last that
 /// continued the one that published, never a fork or a child of it. Another
 /// review of that work still open keeps it.
 #[tokio::test]
 async fn a_merge_ends_the_last_session_of_its_lineage() {
     for other_open in [false, true] {
-        let (h, forge, item) = published_item().await;
+        let (h, forge) = published().await;
         let node = h.manager.node_id().to_string();
         h.store
             .conn()
             .execute(
-                "UPDATE session SET work_item_id = NULL, state = 'closed',
+                "UPDATE session SET state = 'closed',
                     end_reason = 'continued' WHERE id = 's1'",
                 [],
             )
@@ -472,97 +355,7 @@ async fn a_merge_ends_the_last_session_of_its_lineage() {
         assert_eq!(ended(&h, "fork"), ("suspended".into(), None));
         assert_eq!(ended(&h, "child"), ("suspended".into(), None));
         assert_eq!(ended(&h, "s1").1.as_deref(), Some("continued"));
-        let _ = item;
     }
-}
-
-/// `work_update` no longer takes `acceptance`: a call that still passes it
-/// is refused naming the argument, and changes nothing.
-#[tokio::test]
-async fn work_update_with_acceptance_is_refused() {
-    let (h, _forge, item) = published_item().await;
-    let token = h
-        .manager
-        .register_tool_token_for_test("s1", "personal")
-        .await;
-    let v = mcp(
-        &h.harness,
-        "s1",
-        &token,
-        "work_update",
-        json!({ "id": item.id, "acceptance": "operator", "title": "Renamed" }),
-    )
-    .await;
-    let said = v.to_string();
-    assert!(said.contains("`acceptance`"), "{v}");
-    assert!(said.contains("closes when its change merges"), "{v}");
-    let now = h.store.work_get(&item.id).unwrap().unwrap();
-    assert_eq!(now.title, "Ship the thing", "nothing changed");
-}
-
-/// A task an older release left open after its merge, waiting on the
-/// operator's acceptance, is closed as the node starts, and the session
-/// holding it ends with the reason; one whose change is still open stays
-/// open and closes when it merges.
-#[tokio::test]
-async fn a_task_left_waiting_on_acceptance_after_its_merge_closes_at_start() {
-    let (h, _forge, item) = published_item().await;
-    let node = h.manager.node_id().to_string();
-    let still_open = tracon::corpus::work::create(
-        &h.store,
-        &h.bus,
-        &node,
-        tracon::corpus::work::NewWork {
-            channel: "personal".into(),
-            project_id: None,
-            title: "Not merged yet".into(),
-            body: String::new(),
-            deps: vec![],
-            priority: 0,
-            discovered_from: None,
-            discovered_by_session: None,
-            discovered_by_lane: None,
-            origin_plugin: None,
-            origin_ref: None,
-        },
-    )
-    .unwrap();
-    // As an older release left them: set to need acceptance, one merged.
-    h.store
-        .conn()
-        .execute(
-            "UPDATE work_item SET acceptance = 'operator', change_state = 'merged' WHERE id = ?1",
-            [&item.id],
-        )
-        .unwrap();
-    h.store
-        .conn()
-        .execute(
-            "UPDATE work_item SET acceptance = 'operator', change_url = ?2,
-                 change_state = 'published' WHERE id = ?1",
-            [&still_open.id, URL],
-        )
-        .unwrap();
-
-    tracon::lifecycle::close_merged(&h.manager).await;
-    let closed = h.store.work_get(&item.id).unwrap().unwrap();
-    assert_eq!(closed.state, "closed");
-    let said: Vec<String> = h
-        .store
-        .events_after("s1", 0, 500)
-        .unwrap()
-        .into_iter()
-        .map(|e| e.kind)
-        .collect();
-    assert!(said.iter().any(|k| k == "work_closed"), "{said:?}");
-    assert_eq!(
-        h.store.work_get(&still_open.id).unwrap().unwrap().state,
-        "open",
-        "its change has not merged"
-    );
-    // Run again, nothing changes.
-    tracon::lifecycle::close_merged(&h.manager).await;
-    assert_eq!(h.store.work_get(&item.id).unwrap().unwrap().state, "closed");
 }
 
 /// PR 7 open at `head`, with the check runs given (each `(name, conclusion,
@@ -582,7 +375,7 @@ fn set_head(forge: &Shared, head: &str, mergeable: Option<bool>, runs: &[(&str, 
 
 #[tokio::test]
 async fn the_head_and_conflict_state_are_recorded_and_ci_is_tied_to_the_head() {
-    let (h, forge, _) = published_item().await;
+    let (h, forge) = published().await;
     set_head(&forge, "abc", Some(true), &[("test", "failure", "abc")]);
     assert!(
         tracon::follow::tick(&h.tools).await.is_empty(),
@@ -629,7 +422,7 @@ async fn the_head_and_conflict_state_are_recorded_and_ci_is_tied_to_the_head() {
 
 #[tokio::test]
 async fn a_resubmitted_review_is_followed_once() {
-    let (h, forge, _) = published_item().await;
+    let (h, forge) = published().await;
     assert!(tracon::follow::tick(&h.tools).await.is_empty());
     // Resubmitted and published again: the same pull request.
     open_publication(&h, "p2", "c2");
@@ -655,7 +448,7 @@ async fn a_resubmitted_review_is_followed_once() {
 
 #[tokio::test]
 async fn a_rate_limited_read_pauses_following_on_that_host_until_the_reset() {
-    let (h, forge, _) = published_item().await;
+    let (h, forge) = published().await;
     assert!(tracon::follow::tick(&h.tools).await.is_empty());
     let reset_secs = tracon::store::now_ms() / 1000 + 2;
     forge.lock().unwrap().limited_until = Some(reset_secs);
@@ -715,7 +508,7 @@ fn follow_ups(h: &support::harness::Harness) -> Vec<Value> {
 /// recorded, and the change waits on the operator.
 #[tokio::test]
 async fn a_failed_check_on_the_published_revision_is_followed_up_up_to_the_cap() {
-    let (h, forge, _) = published_item().await;
+    let (h, forge) = published().await;
     set_head(&forge, "abc", Some(true), &[("test", "success", "abc")]);
     assert!(
         tracon::follow::tick(&h.tools).await.is_empty(),
@@ -819,7 +612,7 @@ async fn a_failed_check_on_the_published_revision_is_followed_up_up_to_the_cap()
 
 #[tokio::test]
 async fn a_published_change_needs_a_look_until_opened_and_its_base_ci_is_read_after_the_merge() {
-    let (h, forge, _) = published_item_as(|review| {
+    let (h, forge) = published_as(|review| {
         review.state = "approved".into();
         review.target =
             r#"{"provider":"github","project":"owner/name","base":"main","branch":"feat"}"#.into();

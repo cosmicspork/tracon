@@ -8,8 +8,7 @@
   import type { Session } from '../lib/types'
 
   // With a session, the panel also forks it: a new session on a branch of
-  // its own from this one's, here or on another node, while this one carries
-  // on with its own task.
+  // its own from this one's, here or on another node, while this one carries on.
   let { channel, session }: { channel: string; session?: Session } = $props()
 
   const selfId = $derived(store.nodes.find((node) => node.is_self)?.id ?? null)
@@ -28,7 +27,7 @@
   let memoryIds = $state('')
   let note = $state('')
   // A move takes the candidate's session over: the receiver's session holds
-  // its task, project and budget, and this one closes once that import lands.
+  // its project and budget, and this one closes once that import lands.
   let moving = $state(true)
   // A move or a fork to another node carries the session's brief and
   // scratchpad; its whole log and transcript stay here unless ticked.
@@ -56,9 +55,6 @@
   })
   let forkModel = $state('')
   let forkBudget = $state('')
-  let forkTask = $state<'none' | 'new' | 'existing'>('none')
-  let forkTaskTitle = $state('')
-  let forkTaskId = $state('')
   let forked = $state<{ id: string } | null>(null)
   // Where the fork goes: a node and, on it, a runtime it offers or its
   // placement rules, as one choice (`node|runtime`). Empty is this node,
@@ -84,8 +80,6 @@
         memories: ids(memoryIds),
         model: forkModel.trim() || undefined,
         budget_tokens: budget,
-        work_item_id: forkTask === 'existing' && forkTaskId.trim() ? forkTaskId.trim() : undefined,
-        new_item: forkTask === 'new' && forkTaskTitle.trim() ? { title: forkTaskTitle.trim() } : undefined,
         send_transcript: forkElsewhere && sendTranscript ? true : undefined,
       })
       if (response.delivery === 'local') {
@@ -170,7 +164,7 @@
   {/if}
   {#if forkable && mode === 'fork' && session}
   <p class="consequence">
-    The fork gets its own branch, workspace, budget and model. This session keeps its task, reviews and branch. Only committed work goes with it.
+    The fork gets its own branch, workspace, budget and model. This session keeps its reviews and branch. Only committed work goes with it.
   </p>
   <label>
     <span>Where</span>
@@ -201,26 +195,6 @@
     <small>Blank keeps this session's.</small>
   </label>
   <label>
-    <span>Task</span>
-    <select class="select" bind:value={forkTask}>
-      <option value="none">None</option>
-      <option value="new">A new task</option>
-      <option value="existing">Another existing task</option>
-    </select>
-    {#if session.work_item_id}<small>This session keeps its own task.</small>{/if}
-  </label>
-  {#if forkTask === 'new'}
-    <label>
-      <span>New task title</span>
-      <input class="input" bind:value={forkTaskTitle} placeholder="What the fork works on" />
-    </label>
-  {:else if forkTask === 'existing'}
-    <label>
-      <span>Task ID</span>
-      <input class="input" bind:value={forkTaskId} placeholder="Task ID" autocapitalize="off" autocomplete="off" />
-    </label>
-  {/if}
-  <label>
     <span>Included memory IDs</span>
     <small>Comma separated.</small>
     <input class="input" bind:value={memoryIds} placeholder="Memory IDs" />
@@ -239,7 +213,7 @@
     class="btn"
     type="button"
     onclick={forkSession}
-    disabled={sending || !forkBranch.trim() || (forkTask === 'new' && !forkTaskTitle.trim()) || (forkTask === 'existing' && !forkTaskId.trim())}
+    disabled={sending || !forkBranch.trim()}
   >
     {sending ? 'Forking…' : forkElsewhere ? 'Send fork' : 'Start fork'}
   </button>
@@ -270,7 +244,7 @@
   </label>
   <label class="check">
     <input type="checkbox" bind:checked={moving} />
-    <span>Move this work: the new session takes over its task, project and budget, and the candidate's session here closes once the receiver imports.</span>
+    <span>Move this work: the new session takes over its project and budget, and the candidate's session here closes once the receiver imports.</span>
   </label>
   <label>
     <span>Included memory IDs</span>

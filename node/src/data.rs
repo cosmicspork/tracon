@@ -142,16 +142,12 @@ const KINDS: &[Kind] = &[
     },
     Kind {
         kind: "work",
-        label: "Tasks",
+        label: "Stored tasks",
         unit: "task",
         tables: &["work_item"],
         dirs: &[],
-        delete: Some(Delete {
-            path: "/tasks",
-            label: "Tasks, one at a time",
-        }),
-        propagation:
-            "Deletes replicate to the channel's nodes and the hub. Sessions keep their record.",
+        delete: None,
+        propagation: "This node only, and read-only: the tasks an older release kept. `tracon work export` prints them all.",
     },
     Kind {
         kind: "index",
@@ -393,7 +389,6 @@ mod tests {
             let deletable = holding.delete.is_some();
             let named = [
                 "memories",
-                "work",
                 "workspaces",
                 "harness",
                 "plugins",

@@ -134,7 +134,7 @@ impl Store {
             .optional()?)
     }
 
-    /// The latest plan a session of this item wrote.
+    /// The latest plan a session of this stored task wrote (`store::tasks`).
     pub fn item_plan(&self, work_item_id: &str) -> Result<Option<SessionPlanRow>> {
         let conn = self.conn.lock().unwrap();
         Ok(conn
@@ -146,24 +146,6 @@ impl Store {
                 SessionPlanRow::from_row,
             )
             .optional()?)
-    }
-
-    /// The channel's items that have a plan: one a session of theirs wrote,
-    /// or an older release's plan document.
-    pub(super) fn planned_items(&self, channel: &str) -> Result<std::collections::HashSet<String>> {
-        let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare(
-            "SELECT s.work_item_id FROM session_plan p JOIN session s ON s.id = p.session_id
-              WHERE s.channel = ?1 AND s.work_item_id IS NOT NULL
-             UNION
-             SELECT w.id FROM work_item w JOIN document d
-                 ON d.channel = w.channel AND d.slug = w.phase_plan_slug AND d.deleted = 0
-              WHERE w.channel = ?1",
-        )?;
-        let rows = stmt
-            .query_map([channel], |r| r.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
-        Ok(rows)
     }
 }
 
@@ -243,12 +225,10 @@ mod tests {
         }
         // Nobody here wrote w2's, so its document goes on serving it.
         assert_eq!(store.item_plan("w2").unwrap(), None);
-        let item = store.work_get("w2").unwrap().unwrap();
-        let plan = crate::plans::of_item(&store, &item).unwrap().unwrap();
+        let task = store.stored_task("w2").unwrap().unwrap();
+        let plan = crate::plans::of_task(&store, &task).unwrap().unwrap();
         assert_eq!(plan.slug.as_deref(), Some("plan-w2"));
         assert_eq!(plan.body, "Do w2");
-        let planned = store.planned_items("personal").unwrap();
-        assert_eq!(planned, ["w1".to_string(), "w2".to_string()].into());
     }
 
     #[test]

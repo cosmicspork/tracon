@@ -13,43 +13,25 @@
 //! a sentence saying where they came from, and nothing personal is ever
 //! compiled into this file.
 //!
-//! **What the cap may take.** *Reserved* is what this session is for and what
-//! bounds it: the node, the work item and its phase, the plan or the diff
-//! under review, the agreements, the operator's directives, notes and
-//! customization. It is assembled first and is never dropped to make room for
-//! anything below it. *Discretionary* is
-//! everything else the node offers because it might help: the other ready
-//! work on the project, in ledger order, with whatever the reserved tier left
-//! of the cap.
-//!
-//! The cap exists because oversized context degrades the session it was meant
-//! to help. It used to be enforced by truncating the assembled text, which cut
-//! from the end — where the task, the constraints and the directives lived. A
-//! session told the conventions but not the job is worse off than one told
-//! neither, so the cap now binds the discretionary tier and nothing else.
+//! **What may be cut.** What this session is for and what bounds it (the
+//! node, the phase, the plan or the diff under review, the agreements, the
+//! operator's directives, notes and customization) is always here. Each piece
+//! has its own cap, because oversized context degrades the session it was
+//! meant to help, so one long piece is cut and never crowds out another.
 //!
 //! Whatever does not fit is *named*: which piece, how much of it is missing,
 //! and the call that fetches the rest. A bare "trimmed" flag cannot be acted
 //! on, because the agent cannot tell whether the thing it needs was one of the
 //! things it did not get.
 
-use tracon_sync::work::WorkItem;
-
 use crate::{
     policy::{Policy, Verdict},
-    store::{MemoryRow, ReviewRow, Store, WorkView},
+    store::{MemoryRow, ReviewRow, Store},
 };
 
-/// Roughly six thousand tokens at four characters each. Binds the
-/// discretionary tier; see the module note on why it no longer truncates the
-/// whole text.
-pub const CAP_CHARS: usize = 24_000;
 /// A diff longer than this is cut; the reviewer has the worktree and git.
 const DIFF_CHARS: usize = 60_000;
-/// Each reserved piece is bounded too, so that nothing inside the reserved
-/// tier can starve anything else inside it.
-const BODY_CHARS: usize = 8_000;
-/// The plan, for an execute session. Larger than any other reserved piece:
+/// The plan, for an execute session. Larger than any other piece:
 /// it is the session's contract, the plan session was told to write it in
 /// full, and its last section — what the planner was unsure of — is the one
 /// a cut would take. A plan cut by a few hundred characters cost the session
@@ -69,11 +51,6 @@ const INDEX_LINE_CHARS: usize = 160;
 pub(crate) const NOTES_CHARS: usize = 6_000;
 /// The skills and agents the channel's launch manifest installed.
 const CUSTOMIZATION_CHARS: usize = 6_000;
-/// Initial room held back from discretionary context for omission notices.
-/// The notice may exceed this so that it never hides one omission behind
-/// another generic truncation flag.
-const NOTICE_CHARS: usize = 1_500;
-
 pub struct Facts<'a> {
     pub node_name: &'a str,
     pub node_id: &'a str,
@@ -95,12 +72,8 @@ pub struct Facts<'a> {
     pub worktree: &'a str,
     /// `plan`, `execute`, or `review`.
     pub phase: &'a str,
-    /// The item this session holds.
-    pub item: Option<&'a WorkItem>,
     /// The plan an execute session works from (`crate::plans::find`).
     pub plan: Option<&'a crate::plans::Plan>,
-    /// Ready work on the project, for `work_discover` deps and context.
-    pub ready: &'a [WorkView],
     /// For a review session: the review to read.
     pub review: Option<ReviewFacts<'a>>,
     /// The channel's launch manifest. Its instructions and agents are told to
@@ -221,8 +194,6 @@ fn push_capped(
 pub fn assemble(store: &Store, policy: &Policy, facts: &Facts) -> (String, Vec<Missing>) {
     let mut missing = Vec::new();
 
-    // Reserved. Assembled before the cap is consulted at all: this is what
-    // the session is for, and none of it is negotiable against a guide.
     let mut out = String::new();
     out.push_str(
         "# Orientation\n\nAssembled by the tracon node for this session; nothing here is in \
@@ -240,11 +211,6 @@ pub fn assemble(store: &Store, policy: &Policy, facts: &Facts) -> (String, Vec<M
     push_known(&mut out, store, facts, &mut missing);
     push_customization(&mut out, facts, &mut missing);
     push_operator_notes(&mut out, facts, &mut missing);
-
-    // Discretionary. Whatever the reserved tier left under the cap, minus the
-    // room held back to name what does not fit.
-    let left = CAP_CHARS.saturating_sub(out.len() + NOTICE_CHARS);
-    push_ready(&mut out, facts, left, &mut missing);
 
     push_notice(&mut out, &missing);
     (out, missing)
@@ -421,7 +387,6 @@ fn push_documents(out: &mut String, facts: &Facts) {
 const TOOL_GROUPS: &[(&str, &[&str])] = {
     use crate::mcp::{
         approvals, branch, egress, fetch, memory, operator, review, services, setup, show, stash,
-        work,
     };
     &[
         (
@@ -437,18 +402,6 @@ const TOOL_GROUPS: &[(&str, &[&str])] = {
         (
             "The plan",
             &[crate::mcp::plan::WRITE, crate::mcp::plan::READ],
-        ),
-        (
-            "Work ledger",
-            &[
-                work::WORK_SHOW,
-                work::WORK_LIST,
-                work::WORK_READY,
-                work::WORK_DISCOVER,
-                work::WORK_UPDATE,
-                work::WORK_CLOSE,
-                work::WORK_DELETE,
-            ],
         ),
         ("Memory", &[memory::RECALL, memory::RETAIN, memory::AMEND]),
         (
@@ -708,67 +661,33 @@ fn read_only_origin(facts: &Facts) -> String {
     )
 }
 
-/// The item, its phase, what the phase must produce, and the plan. A session
-/// that holds no item is told the phase and the plan alone; one with none of
-/// them has no section.
+/// The session's phase, what the phase must produce, and the plan. A session
+/// that neither writes a plan nor carries one out has no section: its prompt
+/// says what it is for.
 fn push_work(out: &mut String, facts: &Facts, missing: &mut Vec<Missing>) {
-    match facts.item {
-        Some(item) => push_item(out, facts, item, missing),
-        None if facts.phase == "plan" => out.push_str("## Work\n\n"),
-        None if facts.plan.is_some() => out.push_str(
-            "## Work\n\nThis session carries out the plan below: the plan session before it \
-             wrote it.\n\n",
-        ),
-        None => return,
-    }
-    match facts.phase {
-        "plan" => push_plan_phase(out, facts),
-        "execute" => {
-            if facts.item.is_some() {
-                push_execute_phase(out, facts);
-            }
-            if let Some(plan) = facts.plan {
-                out.push_str("### Plan\n\n");
-                push_capped(
-                    out,
-                    &plan.body,
-                    PLAN_CHARS,
-                    "the plan",
-                    Some(&format!("call `{}`", crate::mcp::plan::READ)),
-                    missing,
-                );
-                out.push_str("\n\n");
-            }
+    match (facts.phase, facts.plan) {
+        ("plan", _) => {
+            out.push_str("## Work\n\n");
+            push_plan_phase(out, facts);
+        }
+        ("execute", Some(plan)) => {
+            out.push_str(
+                "## Work\n\nThis session carries out the plan below: the plan session before it \
+                 wrote it.\n\n",
+            );
+            push_execute_phase(out, facts);
+            out.push_str("### Plan\n\n");
+            push_capped(
+                out,
+                &plan.body,
+                PLAN_CHARS,
+                "the plan",
+                Some(&format!("call `{}`", crate::mcp::plan::READ)),
+                missing,
+            );
+            out.push_str("\n\n");
         }
         _ => {}
-    }
-}
-
-fn push_item(out: &mut String, facts: &Facts, item: &WorkItem, missing: &mut Vec<Missing>) {
-    out.push_str(&format!(
-        "## Work\n\n**{}** ({}, phase: {})\n\n",
-        item.title,
-        crate::names::task(&item.id),
-        facts.phase
-    ));
-    if !item.body.trim().is_empty() {
-        push_capped(
-            out,
-            &item.body,
-            BODY_CHARS,
-            "the work item's description",
-            // `work_show` with no id returns the held item whole.
-            Some("`work_show` returns the whole item"),
-            missing,
-        );
-        out.push_str("\n\n");
-    }
-    if let Some(from) = &item.discovered_from {
-        out.push_str(&format!(
-            "Discovered from {} (id `{}…`).\n\n",
-            crate::names::task(from),
-            &from[..8.min(from.len())]
-        ));
     }
 }
 
@@ -778,14 +697,9 @@ fn push_plan_phase(out: &mut String, facts: &Facts) {
         "This is a **plan session**: read, `recall`, and think; write no code. It ends when you \
          write the plan with `{}` (no approval is needed): what will change, where, how it is \
          verified, and what you are unsure of. An execute session follows with only that \
-         plan{}. An `ask_operator` question still unanswered keeps this session open after the \
+         plan. An `ask_operator` question still unanswered keeps this session open after the \
          plan is written; the answer comes back as a prompt, and you revise the plan then.\n\n",
         crate::mcp::plan::WRITE,
-        if facts.item.is_some() {
-            " and this item"
-        } else {
-            ""
-        },
     ));
     if offered(facts, crate::mcp::show::SHOW) {
         out.push_str(
@@ -799,7 +713,7 @@ fn push_plan_phase(out: &mut String, facts: &Facts) {
     }
 }
 
-/// What an execute session on an item is for, and how its work ends.
+/// What an execute session on a plan is for, and how its work ends.
 fn push_execute_phase(out: &mut String, facts: &Facts) {
     out.push_str(&format!(
         "This is an **execute session**: do the work in your worktree, commit it, and \
@@ -813,13 +727,10 @@ fn push_execute_phase(out: &mut String, facts: &Facts) {
          message, so the summary goes there. Evidence that the change works (a \
          screenshot, the output of a run, a rendered page) goes to `show_work`, and \
          so do layouts or flows you propose for them to choose from, with \
-         `proposal: true`.{} Work you find but \
-         should not do now goes to `work_discover`, against this item. Submitting is \
-         not closing, and \
-         closing is not yours: the item stays open through CI and review until its \
-         change merges, which closes it, or until the operator closes it. Once the change is published and this session sits idle, \
+         `proposal: true`.{} Submitting is \
+         not the end of the work: once the change is published and this session sits idle, \
          the node suspends it, and it is carried on when a CI failure or a review \
-         comment needs an answer.\n\n",
+         comment needs an answer. It ends when its change merges.\n\n",
         stash_hint(facts.tools)
     ));
     if let Some(ready) = ready_tool(facts) {
@@ -1590,54 +1501,6 @@ fn push_operator_notes(out: &mut String, facts: &Facts, missing: &mut Vec<Missin
     out.push_str("\n\n");
 }
 
-/// Background: what else is ready on this project, for `work_discover` deps.
-/// It is discretionary too: keep complete entries inside the remaining
-/// budget and name the rest as one fetchable piece.
-fn push_ready(out: &mut String, facts: &Facts, mut left: usize, missing: &mut Vec<Missing>) {
-    if facts.item.is_none() || facts.ready.is_empty() {
-        return;
-    }
-    let heading = "## Ready work on this project\n\n";
-    let mut opened = false;
-    let mut included = 0;
-    let mut omitted = 0;
-    let mut omitted_chars = 0;
-    for v in facts.ready {
-        let line = format!(
-            "- {} (id `{}…`) {}\n",
-            crate::names::task(&v.item.id),
-            &v.item.id[..8.min(v.item.id.len())],
-            v.item.title
-        );
-        let header = if opened { 0 } else { heading.len() };
-        if included < 10 && header + line.len() < left {
-            if !opened {
-                out.push_str(heading);
-                left -= header;
-                opened = true;
-            }
-            left -= line.len();
-            out.push_str(&line);
-            included += 1;
-        } else {
-            omitted += 1;
-            omitted_chars += line.len();
-        }
-    }
-    if opened {
-        out.push('\n');
-    }
-    if omitted > 0 {
-        let noun = if omitted == 1 { "item" } else { "items" };
-        missing.push(Missing {
-            what: format!("ready work on this project ({omitted} {noun})"),
-            partial: opened,
-            chars: omitted_chars,
-            fetch: Some("call `work_ready` for the full list".into()),
-        });
-    }
-}
-
 /// Name everything that did not fit. The session is owed this: it cannot ask
 /// for what it does not know was withheld. Notices may exceed their
 /// initial allowance rather than silently reducing named omissions to
@@ -1718,7 +1581,7 @@ fn push_preparation(
 mod tests {
     use super::*;
     use serde_json::json;
-    use tracon_sync::{work::Readiness, ChangeOp};
+    use tracon_sync::ChangeOp;
 
     #[test]
     fn three_layers_and_the_known_in_order_under_the_cap() {
@@ -1744,9 +1607,7 @@ mod tests {
             namespaces: &[],
             worktree: "/work",
             phase: "execute",
-            item: None,
             plan: None,
-            ready: &[],
             review: None,
             manifest: &crate::manifest::LaunchManifest::default(),
             egress: None,
@@ -1833,9 +1694,7 @@ mod tests {
                 namespaces: &[],
                 worktree: "/work",
                 phase: "execute",
-                item: None,
                 plan: None,
-                ready: &[],
                 review: None,
                 manifest: &crate::manifest::LaunchManifest::default(),
                 egress: None,
@@ -1930,9 +1789,7 @@ mod tests {
                 namespaces: &[],
                 worktree: "/work",
                 phase: "execute",
-                item: None,
                 plan: None,
-                ready: &[],
                 review: None,
                 manifest: &manifest,
                 egress: None,
@@ -2042,26 +1899,12 @@ mod tests {
         }
     }
 
-    fn item(title: &str, body: &str) -> WorkItem {
-        WorkItem {
-            id: "item0001deadbeef".into(),
-            channel: "personal".into(),
-            project_id: None,
-            title: title.into(),
+    fn plan(body: &str) -> crate::plans::Plan {
+        crate::plans::Plan {
+            session: Some("p".into()),
+            slug: None,
+            hash: "h".into(),
             body: body.into(),
-            state: "ready".into(),
-            priority: 0,
-            deps: vec![],
-            discovered_from: None,
-            discovered_by_session: None,
-            discovered_by_lane: None,
-            origin_plugin: None,
-            origin_ref: None,
-            phase_plan_slug: None,
-            closed_by_session: None,
-            created_ms: 1,
-            updated_ms: 1,
-            ..Default::default()
         }
     }
 
@@ -2099,9 +1942,7 @@ mod tests {
             namespaces: &[],
             worktree: "/work",
             phase: "execute",
-            item: None,
             plan: None,
-            ready: &[],
             review: None,
             manifest: &manifest,
             egress: None,
@@ -2155,7 +1996,6 @@ mod tests {
         all.extend(branch::definitions());
         all.extend(stash::definitions());
         all.extend(setup::definitions());
-        all.extend(work::definitions());
         all.extend(approvals::definitions());
         all.extend(services::definitions_for(
             &["browser"],
@@ -2293,9 +2133,7 @@ mod tests {
             namespaces: &[],
             worktree: "/work",
             phase: "execute",
-            item: None,
             plan: None,
-            ready: &[],
             review: None,
             manifest: &crate::manifest::LaunchManifest::default(),
             egress: None,
@@ -2429,9 +2267,7 @@ mod tests {
             namespaces: &[],
             worktree: "/work",
             phase: "execute",
-            item: None,
             plan: None,
-            ready: &[],
             review: None,
             manifest: &crate::manifest::LaunchManifest::default(),
             egress: None,
@@ -2508,9 +2344,7 @@ mod tests {
             namespaces: &[],
             worktree: "/work",
             phase: "execute",
-            item: None,
             plan: None,
-            ready: &[],
             review: None,
             manifest: &crate::manifest::LaunchManifest::default(),
             egress: None,
@@ -2557,9 +2391,7 @@ mod tests {
             namespaces: &[],
             worktree: "/work",
             phase: "execute",
-            item: None,
             plan: None,
-            ready: &[],
             review: None,
             manifest: &crate::manifest::LaunchManifest::default(),
             egress: None,
@@ -2578,57 +2410,6 @@ mod tests {
         assert!(missing[0].chars > KNOWN_CHARS, "{missing:?}");
     }
 
-    #[test]
-    fn ready_work_stays_inside_the_discretionary_budget() {
-        let store = Store::open_in_memory().unwrap();
-        let current = item("Current item", "");
-        let ready_title = "r".repeat(CAP_CHARS * 2);
-        let ready = [WorkView {
-            item: WorkItem {
-                id: "ready001deadbeef".into(),
-                title: ready_title.clone(),
-                ..item("", "")
-            },
-            readiness: Readiness::Ready,
-            session_id: None,
-            planned: false,
-        }];
-        let facts = Facts {
-            also_read: &[],
-            node_name: "n",
-            node_id: "id",
-            backend: "local",
-            harness: "fake",
-            harness_version: "1",
-            channel: "personal",
-            project_id: None,
-            project_name: None,
-            tools: &[],
-            services: &[],
-            namespaces: &[],
-            worktree: "/work",
-            phase: "execute",
-            item: Some(&current),
-            plan: None,
-            ready: &ready,
-            review: None,
-            manifest: &crate::manifest::LaunchManifest::default(),
-            egress: None,
-            forge_repo: None,
-            git_origin: false,
-            prepared: None,
-            stale_base: None,
-            scratchpad: None,
-            search_provider: None,
-        };
-        let (text, missing) = assemble(&store, &Policy::default(), &facts);
-        assert!(!text.contains(&ready_title), "ready work bypassed the cap");
-        assert!(
-            missing.iter().any(|m| m.what.contains("ready work")),
-            "{missing:?}"
-        );
-    }
-
     /// An orientation that names a tool the node does not serve is worse than
     /// silence: the session spends a turn on a call that cannot exist and
     /// learns nothing from the failure. Every tool the work section names has
@@ -2636,8 +2417,8 @@ mod tests {
     #[test]
     fn the_work_section_names_only_tools_the_node_serves() {
         let store = Store::open_in_memory().unwrap();
-        let item = item("Carry the invoice rewrite", "Round half to even.");
         let manifest = crate::manifest::LaunchManifest::default();
+        let plan = plan("Round half to even.");
         let facts = Facts {
             also_read: &[],
             node_name: "n",
@@ -2653,9 +2434,7 @@ mod tests {
             namespaces: &[],
             worktree: "/work",
             phase: "execute",
-            item: Some(&item),
-            plan: None,
-            ready: &[],
+            plan: Some(&plan),
             review: None,
             manifest: &manifest,
             egress: None,
@@ -2668,26 +2447,12 @@ mod tests {
         };
         let (text, _) = assemble(&store, &Policy::shipped(), &facts);
 
-        for tool in [crate::mcp::review::SUBMIT, crate::mcp::work::WORK_DISCOVER] {
-            assert!(
-                text.contains(&format!("`{tool}`")),
-                "{tool} not named:\n{text}"
-            );
-        }
-        // `work_get` is a store call, not a tool. It was named here for a
-        // release and could not be made.
-        assert!(!text.contains("work_get"), "{text}");
+        assert!(text.contains("`submit_review`"), "{text}");
         // And `submit` alone is not the tool's name.
         assert!(!text.contains("`submit`"), "{text}");
 
-        // Closing is not what submitting does, and #1085 moves work further
-        // away from closing merely because a change was published.
-        assert!(text.contains("Submitting is not closing"), "{text}");
-        // Nor is closing the session's to do: the merge of its change closes
-        // the item, or the operator does, so the tool is not named at all.
-        assert!(!text.contains("`work_close`"), "{text}");
-        assert!(text.contains("until the operator closes it"), "{text}");
-        assert!(text.contains("change merges, which closes it"), "{text}");
+        // Submitting is not the end: the merge of its change is.
+        assert!(text.contains("It ends when its change merges"), "{text}");
 
         // The review's prose is the pull request's description: the agent is
         // told who reads it, and where a note for the operator goes instead.
@@ -2709,21 +2474,15 @@ mod tests {
     }
 
     /// The plan is the execute session's contract. One a little longer than
-    /// an item description is carried whole, its last section included; only
+    /// most is carried whole, its last section included; only
     /// one past its own, larger allowance is cut, and the cut names
     /// `plan_read`.
     #[test]
-    fn an_execute_orientation_carries_a_plan_longer_than_an_item_description_whole() {
+    fn an_execute_orientation_carries_a_long_plan_whole() {
         let store = Store::open_in_memory().unwrap();
-        let item = item("Group the work menu", "Group it.");
         let manifest = crate::manifest::LaunchManifest::default();
         let told = |body: &str| {
-            let plan = crate::plans::Plan {
-                session: Some("p".into()),
-                slug: None,
-                hash: "h".into(),
-                body: body.into(),
-            };
+            let plan = plan(body);
             let facts = Facts {
                 also_read: &[],
                 node_name: "n",
@@ -2739,9 +2498,7 @@ mod tests {
                 namespaces: &[],
                 worktree: "/work",
                 phase: "execute",
-                item: Some(&item),
                 plan: Some(&plan),
-                ready: &[],
                 review: None,
                 manifest: &manifest,
                 egress: None,
@@ -2790,9 +2547,7 @@ mod tests {
             namespaces: &[],
             worktree: "/work",
             phase: "execute",
-            item: None,
             plan: None,
-            ready: &[],
             review: None,
             manifest: &crate::manifest::LaunchManifest::default(),
             egress: None,
@@ -3021,9 +2776,7 @@ mod tests {
             services: &[],
             worktree: "/work",
             phase: "execute",
-            item: None,
             plan: None,
-            ready: &[],
             review: None,
             manifest: Box::leak(Box::default()),
             egress: None,
@@ -3052,9 +2805,7 @@ mod tests {
             namespaces: &[],
             worktree: "/work",
             phase: "review",
-            item: None,
             plan: None,
-            ready: &[],
             review: Some(review),
             manifest: Box::leak(Box::default()),
             egress: None,
@@ -3074,8 +2825,8 @@ mod tests {
     #[test]
     fn sessions_are_told_to_draft_an_open_change_another_revision_is_coming_for() {
         let store = Store::open_in_memory().unwrap();
-        let item = item("Carry the invoice rewrite", "Round half to even.");
         let manifest = crate::manifest::LaunchManifest::default();
+        let plan = plan("Round half to even.");
         let told = |tools: &[String]| {
             let facts = Facts {
                 also_read: &[],
@@ -3092,9 +2843,7 @@ mod tests {
                 namespaces: &[],
                 worktree: "/work",
                 phase: "execute",
-                item: Some(&item),
-                plan: None,
-                ready: &[],
+                plan: Some(&plan),
                 review: None,
                 manifest: &manifest,
                 egress: None,
@@ -3746,7 +3495,6 @@ mod tests {
     #[test]
     fn a_plan_session_is_told_it_can_show_a_proposal() {
         let store = Store::open_in_memory().unwrap();
-        let item = item("Redesign the settings page", "Pick a layout.");
         let manifest = crate::manifest::LaunchManifest::default();
         let offered = ["show_work".to_string(), "plan_write".to_string()];
         for (tools, told) in [(&offered[..], true), (&[][..], false)] {
@@ -3765,9 +3513,7 @@ mod tests {
                 namespaces: &[],
                 worktree: "/work",
                 phase: "plan",
-                item: Some(&item),
                 plan: None,
-                ready: &[],
                 review: None,
                 manifest: &manifest,
                 egress: None,

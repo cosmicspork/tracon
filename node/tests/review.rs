@@ -3677,79 +3677,6 @@ async fn a_reviewer_can_be_started_by_hand_and_says_why_none_started() {
     assert!(body.to_string().contains("already decided"), "{body}");
 }
 
-/// The session that submitted still holds its task while it waits on the
-/// verdict; the reviewer reads that task and takes nothing from it.
-#[tokio::test]
-async fn a_reviewer_starts_on_a_task_its_submitter_still_holds() {
-    state::isolate();
-    let f = fixture(test_name!(), WITH_GH).await;
-    let item = tracon::corpus::work::create(
-        &f.store,
-        &Bus::new(),
-        "n1",
-        tracon::corpus::work::NewWork {
-            channel: "work".into(),
-            project_id: None,
-            title: "The thing".into(),
-            body: String::new(),
-            deps: vec![],
-            priority: 0,
-            discovered_from: None,
-            discovered_by_session: None,
-            discovered_by_lane: None,
-            origin_plugin: None,
-            origin_ref: None,
-        },
-    )
-    .unwrap();
-    f.store
-        .conn()
-        .execute(
-            "UPDATE session SET work_item_id = ?1 WHERE id = 's1'",
-            [&item.id],
-        )
-        .unwrap();
-    let v = f.tool("s1", "submit_review", f.submit_args()).await;
-    let id = v["review_id"]
-        .as_str()
-        .unwrap_or_else(|| panic!("{v}"))
-        .to_string();
-
-    bind_review_model(&f);
-    let (status, body) = f
-        .call_at_node("POST", &format!("/api/reviews/{id}/review-session"))
-        .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    let reviewer = body["session_id"].as_str().unwrap().to_string();
-    let rs = f.store.get_session(&reviewer).unwrap().unwrap();
-    assert_eq!(rs.work_item_id.as_deref(), Some(item.id.as_str()));
-    let held_by = |f: &Fixture| {
-        f.store
-            .work_status("work", None)
-            .unwrap()
-            .into_iter()
-            .find(|v| v.item.id == item.id)
-            .and_then(|v| v.session_id)
-    };
-    assert_eq!(held_by(&f).as_deref(), Some("s1"));
-    assert_eq!(
-        f.store
-            .session_holding(&item.id)
-            .unwrap()
-            .map(|s| s.id)
-            .as_deref(),
-        Some("s1")
-    );
-
-    // Nor does it hold the task once the submitter is gone.
-    f.store
-        .conn()
-        .execute("UPDATE session SET state = 'closed' WHERE id = 's1'", [])
-        .unwrap();
-    assert_eq!(held_by(&f), None);
-    assert!(f.store.session_holding(&item.id).unwrap().is_none());
-}
-
 #[tokio::test]
 async fn a_reviewer_is_not_started_by_hand_while_another_start_is_pending() {
     state::isolate();
@@ -4466,40 +4393,12 @@ async fn the_page_shows_the_trigger_a_revision_was_submitted_under() {
     assert_eq!(polled["state"], detail["review"]["state"], "{polled}");
 }
 
-/// Publishing is not finishing: the item stays open through CI and review,
-/// so a CI failure or a comment has a session to come back to, marked
-/// published with the candidate it carries, until its change merges or the
-/// operator closes the task.
+/// Approving publishes the change and leaves its session where it is, marked
+/// published, so a CI failure or a comment has a session to come back to.
 #[tokio::test]
-async fn publishing_leaves_the_item_open_until_the_operator_closes_the_task() {
+async fn publishing_marks_the_session_and_leaves_it_running() {
     state::isolate();
     let f = fixture(test_name!(), WITH_GH).await;
-    let item = tracon::corpus::work::create(
-        &f.store,
-        &Bus::new(),
-        "n1",
-        tracon::corpus::work::NewWork {
-            channel: "work".into(),
-            project_id: None,
-            title: "The thing".into(),
-            body: String::new(),
-            deps: vec![],
-            priority: 0,
-            discovered_from: None,
-            discovered_by_session: None,
-            discovered_by_lane: None,
-            origin_plugin: None,
-            origin_ref: None,
-        },
-    )
-    .unwrap();
-    f.store
-        .conn()
-        .execute(
-            "UPDATE session SET work_item_id = ?1 WHERE id = 's1'",
-            [&item.id],
-        )
-        .unwrap();
     let id = f.submit().await;
     let (status, body) = f
         .call(
@@ -4509,40 +4408,12 @@ async fn publishing_leaves_the_item_open_until_the_operator_closes_the_task() {
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let open = f.store.work_get(&item.id).unwrap().unwrap();
-    assert_eq!(open.state, "open");
-    assert!(!f.event_kinds("s1").contains(&"work_closed".to_string()));
-    // It reads as published, not merged, bound to the reviewed candidate.
-    let reviewed = f.store.get_review(&id).unwrap().unwrap();
-    assert_eq!(open.change_state.as_deref(), Some("published"));
-    assert_eq!(open.change_url, reviewed.publish_result);
-    assert_eq!(
-        open.change_candidate,
-        Some(tracon::store::candidate_id(
-            &reviewed.head_sha,
-            &reviewed.channel
-        ))
-    );
-    assert_eq!(open.landing(), Some(tracon_sync::work::Landing::Merge));
-    // The session says where its work went, not only the review.
     assert!(f.event_kinds("s1").contains(&"published".to_string()));
     let published = f.store.session_publications("s1").unwrap();
     assert_eq!(published.len(), 1, "{published:?}");
     assert_eq!(published[0].0, id);
-
-    // Closing the task is the operator's, and it is not a session's close.
-    let (status, body) = f
-        .call("POST", &format!("/api/work/{}/close", item.id), None)
-        .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    let closed = f.store.work_get(&item.id).unwrap().unwrap();
-    assert_eq!(closed.state, "closed");
-    assert_eq!(closed.closed_by_session, None);
-    assert!(f.event_kinds("s1").contains(&"work_closed".to_string()));
-    let (status, _) = f
-        .call("POST", &format!("/api/work/{}/close", item.id), None)
-        .await;
-    assert_ne!(status, StatusCode::OK, "a closed task is not closed twice");
+    let session = f.store.get_session("s1").unwrap().unwrap();
+    assert_eq!(session.end_reason, None);
 }
 
 /// An edited diff is a request for changes carrying a patch. What matters is
@@ -4644,73 +4515,34 @@ async fn resubmitting_clears_the_patch() {
     );
 }
 
-/// Requirements on the review screen come from what the revision was
-/// actually checked against, pinned at submit time — never the live work
-/// item, which a human may re-scope while the review sits in the queue.
+/// A revision an older release checked against a task keeps the task's words
+/// as they were pinned at submit time, and the review screen shows them.
 #[tokio::test]
-async fn requirements_shown_on_review_are_pinned_to_the_revision() {
+async fn requirements_an_older_release_pinned_are_still_shown() {
     state::isolate();
     let f = fixture(test_name!(), WITH_GH).await;
-    let item = tracon::corpus::work::create(
-        &f.store,
-        &Bus::new(),
-        "n1",
-        tracon::corpus::work::NewWork {
-            channel: "work".into(),
-            project_id: None,
-            title: "Original requirement".into(),
-            body: "do the original thing".into(),
-            deps: vec![],
-            priority: 0,
-            discovered_from: None,
-            discovered_by_session: None,
-            discovered_by_lane: None,
-            origin_plugin: None,
-            origin_ref: None,
-        },
-    )
-    .unwrap();
+    let submitted = f.tool("s1", "submit_review", f.submit_args()).await;
+    let id = submitted["review_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{submitted}"))
+        .to_string();
+    let (_, body) = f.call("GET", &format!("/api/reviews/{id}"), None).await;
+    assert_eq!(body["requirements"], Value::Null, "nothing pins any now");
+
     f.store
         .conn()
         .execute(
-            "UPDATE session SET work_item_id = ?1 WHERE id = 's1'",
-            [&item.id],
+            "UPDATE review_revision SET requirements_work_item_id = 'it-1',
+                 requirements_title = 'Original requirement',
+                 requirements_body = 'do the original thing', requirements_hash = 'h'
+              WHERE review_id = ?1",
+            [&id],
         )
         .unwrap();
-
-    let v = f.tool("s1", "submit_review", f.submit_args()).await;
-    let id = v["review_id"]
-        .as_str()
-        .unwrap_or_else(|| panic!("{v}"))
-        .to_string();
-
     let (status, body) = f.call("GET", &format!("/api/reviews/{id}"), None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["requirements"]["id"], item.id.as_str());
+    assert_eq!(body["requirements"]["id"], "it-1");
     assert_eq!(body["requirements"]["title"], "Original requirement");
-    assert_eq!(body["requirements"]["body"], "do the original thing");
-
-    // The work item is re-scoped while the review sits in the queue.
-    tracon::corpus::work::update(
-        &f.store,
-        f.manager.bus(),
-        "n1",
-        &item.id,
-        tracon::corpus::work::Patch {
-            title: Some("Rewritten requirement".into()),
-            body: Some("do something else entirely".into()),
-            ..Default::default()
-        },
-        None,
-    )
-    .unwrap();
-
-    let (status, body) = f.call("GET", &format!("/api/reviews/{id}"), None).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(
-        body["requirements"]["title"], "Original requirement",
-        "the pinned revision must not drift with the live work item: {body}"
-    );
     assert_eq!(body["requirements"]["body"], "do the original thing");
 }
 
@@ -5429,33 +5261,6 @@ async fn an_approval_is_refused_when_a_resubmission_replaced_what_was_reviewed()
 async fn a_same_commit_resubmission_with_new_prose_requires_a_fresh_reading() {
     state::isolate();
     let f = fixture(test_name!(), WITH_GH).await;
-    let item = tracon::corpus::work::create(
-        &f.store,
-        &Bus::new(),
-        "n1",
-        tracon::corpus::work::NewWork {
-            channel: "work".into(),
-            project_id: None,
-            title: "Original requirement".into(),
-            body: "do the original thing".into(),
-            deps: vec![],
-            priority: 0,
-            discovered_from: None,
-            discovered_by_session: None,
-            discovered_by_lane: None,
-            origin_plugin: None,
-            origin_ref: None,
-        },
-    )
-    .unwrap();
-    f.store
-        .conn()
-        .execute(
-            "UPDATE session SET work_item_id = ?1 WHERE id = 's1'",
-            [&item.id],
-        )
-        .unwrap();
-
     let submitted = f.tool("s1", "submit_review", f.submit_args()).await;
     let id = submitted["review_id"]
         .as_str()
@@ -5471,23 +5276,8 @@ async fn a_same_commit_resubmission_with_new_prose_requires_a_fresh_reading() {
         .unwrap_or_else(|| panic!("the review screen must name its revision: {screen}"))
         .to_string();
     let read_sha = screen["revision"]["head_sha"].as_str().unwrap().to_string();
-    assert_eq!(screen["requirements"]["title"], "Original requirement");
 
-    // The work item is re-scoped and the agent resubmits the very same
-    // commit under rewritten prose.
-    tracon::corpus::work::update(
-        &f.store,
-        f.manager.bus(),
-        "n1",
-        &item.id,
-        tracon::corpus::work::Patch {
-            title: Some("Rewritten requirement".into()),
-            body: Some("do something else entirely".into()),
-            ..Default::default()
-        },
-        None,
-    )
-    .unwrap();
+    // The agent resubmits the very same commit under rewritten prose.
     let mut resubmit = f.submit_args();
     resubmit["review_id"] = json!(id);
     resubmit["title"] = json!("feat: something else entirely");
@@ -5550,7 +5340,7 @@ async fn a_same_commit_resubmission_with_new_prose_requires_a_fresh_reading() {
     let (status, screen) = f.call("GET", &format!("/api/reviews/{id}"), None).await;
     assert_eq!(status, StatusCode::OK, "{screen}");
     assert_eq!(screen["revision"]["id"], current.id.as_str());
-    assert_eq!(screen["requirements"]["title"], "Rewritten requirement");
+    assert_eq!(screen["requirements"], Value::Null);
     let (status, answer) = f
         .call(
             "POST",

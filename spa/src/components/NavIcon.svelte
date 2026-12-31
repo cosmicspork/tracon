@@ -9,8 +9,6 @@
 
 {#if entry.builtin === 'home'}
   <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10" /></svg>
-{:else if entry.builtin === 'tasks'}
-  <svg viewBox="0 0 24 24"><path d="M5 7h3M5 12h3M5 17h3" /><path d="M11 7h8M11 12h8M11 17h5" /></svg>
 {:else if entry.builtin === 'sessions'}
   <svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2" /><path d="M8 10l3 2-3 2M13 14h3" /></svg>
 {:else if entry.builtin === 'reviews'}

@@ -65,9 +65,8 @@ it happens:
   node never starts on a setting it has quietly reinterpreted. An unknown key in a
   plugin manifest is refused.
 - **Commands.** A removed or renamed command or flag is a break. Output meant for
-  people is not a contract. The JSON output of these four commands is:
+  people is not a contract. The JSON output of these three commands is:
   - `tracon session start --json`
-  - `tracon work start --json`
   - `tracon session show <package> --jsonl`
   - `tracon data show <export> --jsonl`
 

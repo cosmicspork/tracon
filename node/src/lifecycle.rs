@@ -1,13 +1,10 @@
-//! How a piece of work goes on and ends: an ended attempt carried on from
-//! its workspace, a task closed by the operator, and a task closed because
-//! its change merged; and what a session or a task is linked to.
+//! How a piece of work goes on: an ended attempt carried on from its
+//! workspace, and what a session is linked to.
 //!
-//! A task ends when its change merges or when the operator closes it,
-//! nothing else. Nothing here derives a next step: the interface offers a
-//! small fixed set of actions by the session's or the task's state.
+//! Nothing here derives a next step: the interface offers a small fixed set
+//! of actions by the session's state.
 
 use serde::Serialize;
-use tracon_sync::work::WorkItem;
 
 use crate::plans::Plan;
 use crate::session::state::{EndReason, SessionState};
@@ -15,33 +12,17 @@ use crate::store::{SessionRow, Store, StoreError};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-/// What the links are of.
-#[derive(Debug, Clone)]
-pub enum Subject {
-    Item(String),
-    Session(String),
-}
-
-/// Everything a session or a task is linked to, as recorded: no next step,
-/// nothing derived. A session that belongs to a task is linked as that
-/// task's work; a plain session as its lineage.
+/// Everything a session's lineage is linked to, as recorded: no next step,
+/// nothing derived.
 #[derive(Debug, Serialize)]
 pub struct Links {
     pub channel: String,
-    pub task: Option<LinkedTask>,
-    /// The plan: the task's latest, or the lineage's.
+    /// The lineage's plan.
     pub plan: Option<Plan>,
     pub sessions: Vec<LinkedSession>,
     pub reviews: Vec<LinkedReview>,
     /// The latest session's branch.
     pub branch: Option<String>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct LinkedTask {
-    pub id: String,
-    pub title: String,
-    pub state: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -67,40 +48,15 @@ pub struct LinkedReview {
     pub forge_state: Option<String>,
 }
 
-/// The links of a task, or of a session (its task's, when it has one).
-/// `None` when there is no such task or session.
-pub fn links(store: &Store, subject: &Subject) -> Result<Option<Links>> {
-    let (item, sessions) = match subject {
-        Subject::Item(id) => {
-            let Some(item) = store.work_get(id)? else {
-                return Ok(None);
-            };
-            let sessions = store.sessions_of_work_item(id)?;
-            (Some(item), sessions)
-        }
-        Subject::Session(id) => {
-            let lineage = store.session_lineage(id)?;
-            if lineage.is_empty() {
-                return Ok(None);
-            }
-            match lineage.iter().find_map(|a| a.work_item_id.clone()) {
-                Some(item_id) => return links(store, &Subject::Item(item_id)),
-                None => (None, lineage),
-            }
-        }
+/// The links of a session: its lineage's. `None` when there is no such
+/// session.
+pub fn links(store: &Store, session: &str) -> Result<Option<Links>> {
+    let sessions = store.session_lineage(session)?;
+    let (Some(first), Some(last)) = (sessions.first(), sessions.last()) else {
+        return Ok(None);
     };
-    let channel = match (&item, sessions.first()) {
-        (Some(item), _) => item.channel.clone(),
-        (None, Some(first)) => first.channel.clone(),
-        (None, None) => return Ok(None),
-    };
-    let plan = match &item {
-        Some(item) => crate::plans::of_item(store, item)?,
-        None => match sessions.last() {
-            Some(last) => store.lineage_plan(&last.id)?.map(Plan::from),
-            None => None,
-        },
-    };
+    let channel = first.channel.clone();
+    let plan = crate::plans::find(store, &last.id)?;
     let ids: Vec<String> = sessions.iter().map(|s| s.id.clone()).collect();
     let mut reviews = Vec::new();
     for r in store.reviews_of_sessions(&ids)? {
@@ -128,11 +84,6 @@ pub fn links(store: &Store, subject: &Subject) -> Result<Option<Links>> {
     reviews.sort_by_key(|r| r.created_ms);
     Ok(Some(Links {
         channel,
-        task: item.as_ref().map(|i| LinkedTask {
-            id: i.id.clone(),
-            title: i.title.clone(),
-            state: i.state.clone(),
-        }),
         plan,
         branch: sessions
             .last()
@@ -179,7 +130,7 @@ pub struct CarryOn {
     pub started_by: crate::session::StartedBy,
 }
 
-/// Continue the work from an ended or suspended attempt: a new session on the same workspace, branch and item,
+/// Continue the work from an ended or suspended attempt: a new session on the same workspace and branch,
 /// with the lineage on its row and a handoff that says what it carries on and
 /// what it does not inherit. Once per attempt, like every continuation. A
 /// suspended attempt carried on as it was is told where its work landed
@@ -259,7 +210,7 @@ pub async fn carry_on(
     let plan = if old.phase == Phase::Plan.as_str()
         && old.end_reason.as_deref() == Some(EndReason::PhaseDone.as_str())
     {
-        crate::plans::find(store, Some(&old.id), old.work_item_id.as_deref())?
+        crate::plans::find(store, &old.id)?
     } else {
         None
     };
@@ -276,7 +227,6 @@ pub async fn carry_on(
         repo_path: old.repo_path.clone(),
         branch: Some(ctx.branch().to_string()),
         base: None,
-        work_item_id: old.work_item_id.clone(),
         model: model.unwrap_or_else(|| old.model.clone()),
         budget_tokens: Some(budget),
         initial_prompt: Some(handoff(
@@ -334,16 +284,10 @@ fn handoff(
 ) -> String {
     let old = &ctx.old;
     if plan.is_some() {
-        let what = match old.work_item_id.as_deref() {
-            Some(item) => format!(
-                "work item {item} by the plan session {} wrote for it",
-                old.id
-            ),
-            None => format!("the plan session {} wrote", old.id),
-        };
         let why = format!(
-            "Carry out {what}. Your orientation carries the plan, and `{}` returns it whole. \
+            "Carry out the plan session {} wrote. Your orientation carries the plan, and `{}` returns it whole. \
              Commit the work in the worktree and call `submit_review` when it is ready.",
+            old.id,
             crate::mcp::plan::READ,
         );
         let mut note = ctx.prompt(&why);
@@ -393,75 +337,4 @@ fn handoff(
         note.push_str(&format!("\n\n{told}"));
     }
     note
-}
-
-/// Close the task, whatever state it is in: the operator's call. The item
-/// closes and the session holding it ends: a live one once its turn
-/// is over, a suspended one at once. No session closes its own item.
-pub async fn close_task(
-    manager: &crate::session::Manager,
-    item_id: &str,
-) -> std::result::Result<WorkItem, crate::session::SessionError> {
-    use crate::session::SessionError;
-    let store = manager.store();
-    let item = store.work_get(item_id)?.ok_or(SessionError::NotFound)?;
-    if item.state == tracon_sync::work::CLOSED {
-        return Err(SessionError::Rejected("the task is already closed".into()));
-    }
-    let holder = store.session_holding(item_id)?;
-    let item = crate::corpus::work::close(store, manager.bus(), manager.node_id(), item_id, None)
-        .map_err(|e| SessionError::Rejected(e.to_string()))?;
-    if let Some(h) = holder {
-        manager
-            .item_closed(&h.id, "closed by the operator", false)
-            .await;
-    }
-    Ok(item)
-}
-
-/// Close an item whose work has landed: its change merged. The session holding
-/// it ends as `merged`, once its turn is over when it is live. Returns the
-/// closed item, or `None` when the item is not done yet (or is closed already).
-pub async fn land(
-    manager: &crate::session::Manager,
-    item: WorkItem,
-    summary: &str,
-) -> Result<Option<WorkItem>> {
-    if item.state == tracon_sync::work::CLOSED || !item.landed() {
-        return Ok(None);
-    }
-    let store = manager.store();
-    let holder = store.session_holding(&item.id)?;
-    let closed =
-        match crate::corpus::work::close(store, manager.bus(), manager.node_id(), &item.id, None) {
-            Ok(closed) => closed,
-            Err(crate::corpus::work::WorkError::Store(e)) => return Err(e),
-            Err(_) => return Ok(None),
-        };
-    if let Some(h) = holder {
-        manager.item_closed(&h.id, summary, true).await;
-    }
-    Ok(Some(closed))
-}
-
-/// Close every open task whose change has merged: before #1585 a task could
-/// be set to wait for the operator's acceptance after its merge, and that
-/// step is gone. Each closes as a merge closes it, `land`, and the session
-/// holding it ends with "its change merged". Run once as the node starts.
-pub async fn close_merged(manager: &crate::session::Manager) {
-    let items = match manager.store().work_open_merged() {
-        Ok(items) => items,
-        Err(error) => {
-            tracing::warn!(%error, "merged tasks were not read");
-            return;
-        }
-    };
-    for item in items {
-        let id = item.id.clone();
-        match land(manager, item, "its change merged").await {
-            Ok(Some(_)) => tracing::info!(item = %id, "closed: its change had merged"),
-            Ok(None) => {}
-            Err(error) => tracing::warn!(item = %id, %error, "the merged task was not closed"),
-        }
-    }
 }

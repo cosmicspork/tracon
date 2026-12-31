@@ -173,30 +173,7 @@ async fn a_channel_binds_a_model_to_each_phase() {
             r#"{"phases":{"plan":{"model":"m/plan"},"execute":{"model":"m/build"}}}"#,
         )
         .unwrap();
-    let bus = Bus::new();
-    // A session holds its item, so each start below needs its own.
-    let mk = |title: &str| {
-        tracon::corpus::work::create(
-            &h.store,
-            &bus,
-            "n1",
-            tracon::corpus::work::NewWork {
-                channel: "personal".into(),
-                project_id: None,
-                title: title.into(),
-                body: String::new(),
-                deps: vec![],
-                priority: 0,
-                discovered_from: None,
-                discovered_by_session: None,
-                discovered_by_lane: None,
-                origin_plugin: None,
-                origin_ref: None,
-            },
-        )
-        .unwrap()
-    };
-    let start = |item: String, model: Value| {
+    let start = |model: Value| {
         let h = &h;
         async move {
             h.call(
@@ -205,7 +182,6 @@ async fn a_channel_binds_a_model_to_each_phase() {
                 Some(json!({
                     "channel": "personal",
                     "repo_path": "forge.invalid/o/r",
-                    "work_item_id": item,
                     "phase": "plan",
                     "model": model,
                 })),
@@ -214,11 +190,11 @@ async fn a_channel_binds_a_model_to_each_phase() {
         }
     };
     // Empty model: the phase's binding supplies it.
-    let (st, body) = start(mk("bound").id, json!("")).await;
+    let (st, body) = start(json!("")).await;
     assert_eq!(st, StatusCode::CREATED, "{body}");
     assert_eq!(body["model"], "m/plan");
     // An explicit model still wins over the binding.
-    let (st, body) = start(mk("named").id, json!("m/a")).await;
+    let (st, body) = start(json!("m/a")).await;
     assert_eq!(st, StatusCode::CREATED, "{body}");
     assert_eq!(body["model"], "m/a");
 }
@@ -240,7 +216,6 @@ async fn an_explicit_model_the_channel_cannot_authenticate_is_refused_by_create_
             repo_path: "/nonexistent/repo".into(),
             branch: None,
             base: None,
-            work_item_id: None,
             model: "anthropic/claude-x".into(),
             budget_tokens: None,
             initial_prompt: None,
@@ -304,109 +279,37 @@ async fn an_explicit_model_the_channel_cannot_authenticate_is_refused_by_create_
 }
 
 #[tokio::test]
-async fn a_session_needs_a_ready_item_and_execute_needs_its_plan() {
+async fn a_session_of_either_phase_starts_from_its_prompt() {
     state::isolate();
     let h = Harness::new(1000).await;
-    let bus = Bus::new();
-    let mk = |title: &str, deps: Vec<String>| {
-        tracon::corpus::work::create(
-            &h.store,
-            &bus,
-            "n1",
-            tracon::corpus::work::NewWork {
-                channel: "personal".into(),
-                project_id: None,
-                title: title.into(),
-                body: String::new(),
-                deps,
-                priority: 0,
-                discovered_from: None,
-                discovered_by_session: None,
-                discovered_by_lane: None,
-                origin_plugin: None,
-                origin_ref: None,
-            },
-        )
-        .unwrap()
-    };
-    let a = mk("A", vec![]);
-    let b = mk("B", vec![a.id.clone()]);
-    let base = json!({ "channel": "personal", "repo_path": "forge.invalid/o/r", "model": "m/a" });
-    let spec = |extra: Value| {
-        let mut v = base.clone();
-        for (k, val) in extra.as_object().unwrap() {
-            v[k] = val.clone();
-        }
-        v
-    };
-    // Plain execute sessions are unstructured by default.
-    let (st, body) = h.call("POST", "/api/sessions", Some(spec(json!({})))).await;
-    assert_eq!(st, StatusCode::CREATED, "{body}");
-    assert!(body["work_item_id"].is_null());
-    // Blocked.
-    let (st, body) = h
-        .call(
-            "POST",
-            "/api/sessions",
-            Some(spec(json!({"work_item_id": b.id, "phase": "plan"}))),
-        )
-        .await;
-    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    assert!(body["error"]["message"]
-        .as_str()
-        .unwrap()
-        .contains("blocked by open task"));
-    // Ready, but execute has no plan yet.
-    let (st, body) = h
-        .call(
-            "POST",
-            "/api/sessions",
-            Some(spec(json!({"work_item_id": a.id, "phase": "execute"}))),
-        )
-        .await;
-    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    assert!(body["error"]["message"]
-        .as_str()
-        .unwrap()
-        .contains("needs a plan"));
-    // Unknown item.
-    let (st, body) = h
-        .call(
-            "POST",
-            "/api/sessions",
-            Some(spec(json!({"work_item_id": "nope", "phase": "plan"}))),
-        )
-        .await;
-    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    assert!(body["error"]["message"]
-        .as_str()
-        .unwrap()
-        .contains("no task"));
-    // A plan session needs no task: it starts from its prompt.
-    let (st, body) = h
-        .call(
-            "POST",
-            "/api/sessions",
-            Some(spec(json!({"phase": "plan"}))),
-        )
-        .await;
-    assert_eq!(st, StatusCode::CREATED, "{body}");
-    assert_eq!(body["phase"], "plan");
-    assert!(body["work_item_id"].is_null());
+    for phase in ["execute", "plan"] {
+        let (st, body) = h
+            .call(
+                "POST",
+                "/api/sessions",
+                Some(json!({
+                    "channel": "personal", "repo_path": "forge.invalid/o/r", "model": "m/a",
+                    "phase": phase,
+                })),
+            )
+            .await;
+        assert_eq!(st, StatusCode::CREATED, "{body}");
+        assert_eq!(body["phase"], phase);
+        assert!(body["work_item_id"].is_null());
+    }
 }
 
 #[tokio::test]
 async fn an_unknown_field_is_refused_by_name_rather_than_dropped() {
     state::isolate();
     let h = Harness::new(1000).await;
-    // `work_item` is what readiness takes; a session reads `work_item_id`.
     let (st, body) = h
         .call(
             "POST",
             "/api/sessions",
             Some(json!({
                 "channel": "personal", "repo_path": "forge.invalid/o/r", "model": "m/a",
-                "phase": "plan", "work_item": "w1",
+                "phase": "plan", "initial_promt": "x",
             })),
         )
         .await;
@@ -414,9 +317,9 @@ async fn an_unknown_field_is_refused_by_name_rather_than_dropped() {
     assert_eq!(body["error"]["kind"], "unknown_field", "{body}");
     assert_eq!(
         body["error"]["message"],
-        "unknown field \"work_item\"; did you mean \"work_item_id\"?"
+        "unknown field \"initial_promt\"; did you mean \"initial_prompt\"?"
     );
-    assert_eq!(body["error"]["fields"][0]["field"], "work_item");
+    assert_eq!(body["error"]["fields"][0]["field"], "initial_promt");
     assert!(h.store.list_sessions(None).unwrap().is_empty());
 }
 
@@ -674,26 +577,7 @@ async fn the_queue_orders_waiting_before_running() {
 async fn a_waiting_request_carries_the_intent_of_the_session_that_asked() {
     state::isolate();
     let h = Harness::new(1000).await;
-    let item = tracon::corpus::work::create(
-        &h.store,
-        &Bus::new(),
-        "n1",
-        tracon::corpus::work::NewWork {
-            channel: "personal".into(),
-            project_id: None,
-            title: "Make the attention count mean something".into(),
-            body: String::new(),
-            deps: Vec::new(),
-            priority: 0,
-            discovered_from: None,
-            discovered_by_session: None,
-            discovered_by_lane: None,
-            origin_plugin: None,
-            origin_ref: None,
-        },
-    )
-    .unwrap();
-    let id = insert_session_for_item(&h.store, 1000, Some(&item.id));
+    let id = insert_running_session(&h.store, 1000);
     h.store
         .insert_permission(&permission_row("p1", &id))
         .unwrap();
@@ -704,38 +588,13 @@ async fn a_waiting_request_carries_the_intent_of_the_session_that_asked() {
     // The request itself is unchanged; the intent sits beside it.
     assert_eq!(waiting["title"], "run just test");
     assert_eq!(waiting["session_id"], id.as_str());
-    assert_eq!(
-        waiting["intent"]["work_item_title"],
-        "Make the attention count mean something"
-    );
-    assert_eq!(waiting["intent"]["work_item_id"], item.id.as_str());
     assert_eq!(waiting["intent"]["channel"], "personal");
     assert_eq!(waiting["intent"]["phase"], "execute");
     assert_eq!(waiting["intent"]["branch"], "feat/x");
     assert_eq!(waiting["intent"]["session_state"], "running");
     // The same intent reaches the session screen, where the card is inline.
     let (_, session) = h.call("GET", &format!("/api/sessions/{id}"), None).await;
-    assert_eq!(
-        session["waiting"][0]["intent"]["work_item_title"],
-        "Make the attention count mean something"
-    );
-}
-
-/// A session with no item still explains itself as far as it can, and a
-/// request that arrives before its session does is still listed.
-#[tokio::test]
-async fn intent_is_partial_rather_than_absent_when_the_ledger_is_not_involved() {
-    state::isolate();
-    let h = Harness::new(1000).await;
-    let id = insert_running_session(&h.store, 1000);
-    h.store
-        .insert_permission(&permission_row("p1", &id))
-        .unwrap();
-    let (_, body) = h.call("GET", "/api/queue", None).await;
-    let intent = &body["waiting"][0]["intent"];
-    assert_eq!(intent["work_item_id"], Value::Null);
-    assert_eq!(intent["work_item_title"], Value::Null);
-    assert_eq!(intent["channel"], "personal");
+    assert_eq!(session["waiting"][0]["intent"]["branch"], "feat/x");
 }
 
 /// Deny-by-default is the contract for an unanswered request. A supervisor
@@ -1014,17 +873,13 @@ async fn a_failed_take_back_is_one_event_on_its_session_and_in_its_api() {
 }
 
 fn insert_running_session(store: &Arc<Store>, budget: i64) -> String {
-    insert_session_for_item(store, budget, None)
-}
-
-fn insert_session_for_item(store: &Arc<Store>, budget: i64, item: Option<&str>) -> String {
     let id = uuid::Uuid::now_v7().to_string();
     store
         .insert_session(&tracon::store::SessionRow {
             id: id.clone(),
             node_id: "n1".into(),
             channel: "personal".into(),
-            work_item_id: item.map(str::to_string),
+            work_item_id: None,
             repo_path: "/nonexistent/repo".into(),
             worktree_path: None,
             branch: "feat/x".into(),
@@ -3119,26 +2974,26 @@ async fn a_suspended_session_is_continued_with_its_publications() {
 }
 
 #[tokio::test]
-async fn closing_the_work_item_ends_the_session_after_its_turn() {
+async fn a_merge_ends_the_session_after_its_turn() {
     state::isolate();
     // Idle: the end is immediate.
     let rig = Rig::start(10_000, Duration::from_secs(60)).await;
     rig.commands
         .send(Command::EndAfterTurn(
-            tracon::session::state::EndReason::ItemClose,
+            tracon::session::state::EndReason::Merged,
         ))
         .await
         .unwrap();
     assert!(rig.await_state("closed").await);
     let s = rig.store.get_session(&rig.session_id).unwrap().unwrap();
-    assert_eq!(s.end_reason.as_deref(), Some("item_close"));
+    assert_eq!(s.end_reason.as_deref(), Some("merged"));
 
     // Mid-turn: the turn finishes first, then the session ends.
     let rig = Rig::start(10_000, Duration::from_secs(60)).await;
     let (ack, done) = oneshot::channel();
     rig.commands
         .send(Command::Prompt {
-            text: "close it".into(),
+            text: "merge it".into(),
             ack,
         })
         .await
@@ -3146,13 +3001,13 @@ async fn closing_the_work_item_ends_the_session_after_its_turn() {
     done.await.unwrap().unwrap();
     rig.commands
         .send(Command::EndAfterTurn(
-            tracon::session::state::EndReason::ItemClose,
+            tracon::session::state::EndReason::Merged,
         ))
         .await
         .unwrap();
     assert!(rig.await_state("closed").await);
     let s = rig.store.get_session(&rig.session_id).unwrap().unwrap();
-    assert_eq!(s.end_reason.as_deref(), Some("item_close"));
+    assert_eq!(s.end_reason.as_deref(), Some("merged"));
     assert_eq!(s.turn_active, 0);
     let kinds: Vec<String> = rig
         .store
@@ -3428,8 +3283,7 @@ async fn a_session_on_an_unbound_channel_is_offered_no_tools() {
 // ---- orientation --------------------------------------------------------
 
 /// Everything a planning session needs to be oriented: a repository with a
-/// remote, a directive on the channel, a work item to plan, and the session
-/// itself, created but not yet asserted on.
+/// remote, a directive on the channel, and the session itself, created but not yet asserted on.
 struct Orientation {
     repo: std::path::PathBuf,
     origin_url: String,
@@ -3438,7 +3292,6 @@ struct Orientation {
     cfg: Arc<Config>,
     adapter: Arc<FakeAdapter>,
     tools: Arc<tracon::mcp::Tools>,
-    item: tracon_sync::work::WorkItem,
     row: tracon::store::SessionRow,
 }
 
@@ -3583,30 +3436,6 @@ async fn orientation_on(
         store: store.clone(),
         manager: manager.clone(),
     });
-    // The item this session plans, and one more so ready work is listed.
-    let item = tracon::corpus::work::create(
-        &store,
-        &Bus::new(),
-        "n1",
-        tracon::corpus::work::NewWork {
-            channel: "personal".into(),
-            project_id: None,
-            title: "Add the ledger".into(),
-            body: "Items, deps, ready-work.".into(),
-            deps: vec![],
-            priority: 0,
-            discovered_from: None,
-            discovered_by_session: None,
-            discovered_by_lane: None,
-            origin_plugin: None,
-            origin_ref: None,
-        },
-    )
-    .unwrap();
-    // An execute session carries out the item's plan, so there is one.
-    if phase == Phase::Execute {
-        plan_by_an_earlier_session(&store, &item.id);
-    }
     let row = manager
         .create_with(
             tracon::session::NewSession {
@@ -3615,10 +3444,9 @@ async fn orientation_on(
                 repo_path: repo.to_string_lossy().into_owned(),
                 branch: None,
                 base: None,
-                work_item_id: Some(item.id.clone()),
                 model: "m/a".into(),
                 budget_tokens: Some(1000),
-                initial_prompt: None,
+                initial_prompt: Some("Add the ledger: items, deps, ready-work.".into()),
                 node_id: None,
                 phase,
                 review_id: None,
@@ -3649,7 +3477,6 @@ async fn orientation_on(
         cfg,
         adapter,
         tools,
-        item,
         row,
     }
 }
@@ -3680,141 +3507,10 @@ async fn first_prompt(store: &Store, session_id: &str) -> String {
     )
 }
 
-/// Starting work on an item is one action: a plan session is sent its item as
-/// the first prompt and starts on it, rather than sitting silent until the
-/// operator types. The kickoff is the node's, so it never lands in the
-/// operator's composer as a draft.
-#[tokio::test]
-async fn a_plan_session_starts_on_its_item_without_a_nudge() {
-    // Held for the test: dropping the fake's sender reads as the harness exiting.
-    let Orientation {
-        store,
-        row,
-        adapter: _adapter,
-        ..
-    } = orientation("kickoff-plan").await;
-    let text = first_prompt(&store, &row.id).await;
-    assert!(
-        text.starts_with("Plan work item **Add the ledger**"),
-        "{text}"
-    );
-    assert!(text.contains("`plan_write`"), "{text}");
-    // Said to be the node's, so the transcript does not show it as typed.
-    let prompt = store
-        .events_after(&row.id, 0, 500)
-        .unwrap()
-        .into_iter()
-        .find(|e| e.kind == "user_prompt")
-        .unwrap();
-    assert_eq!(prompt.payload["origin"], "kickoff", "{}", prompt.payload);
-    assert!(store.get_session(&row.id).unwrap().unwrap().draft.is_none());
-    tracon::session::materialize::remove(&row.id);
-}
-
-/// A plan an earlier plan session of the item wrote.
-fn plan_by_an_earlier_session(store: &Store, item: &str) {
-    let mut planner = support::rows::session_row(&format!("planner-{item}"), "n1", "personal");
-    planner.phase = "plan".into();
-    planner.state = "closed".into();
-    planner.work_item_id = Some(item.into());
-    store.insert_session(&planner).unwrap();
-    store
-        .put_session_plan(&tracon::store::session_plan::SessionPlanRow::new(
-            &planner.id,
-            "Add the table, then the view.",
-            now_ms(),
-        ))
-        .unwrap();
-}
-
-/// How many execute sessions there are: all but the planner before them.
+/// How many execute sessions there are.
 fn execute_sessions(store: &Store) -> usize {
     let sessions = store.list_sessions(None).unwrap();
     sessions.iter().filter(|s| s.phase == "execute").count()
-}
-
-/// An execute session's kickoff says how to read the plan it follows.
-#[tokio::test]
-async fn an_execute_session_starts_on_its_plan_without_a_nudge() {
-    let Orientation {
-        repo,
-        store,
-        manager,
-        row: planning,
-        ..
-    } = orientation("kickoff-execute").await;
-    // Its own harness: the fake keeps only the sender of the session it
-    // launched last, and the planning session's launch is spawned, so on a
-    // shared fake it can land after this one's and drop its channel — the
-    // harness reads as exited before the first prompt (7983cd17 on CI).
-    let adapter = Arc::new(FakeAdapter {
-        tx: Arc::new(Mutex::new(None)),
-        tokens: Arc::new(Mutex::new(100)),
-    });
-    let bus = Bus::new();
-    let item = tracon::corpus::work::create(
-        &store,
-        &bus,
-        "n1",
-        tracon::corpus::work::NewWork {
-            channel: "personal".into(),
-            project_id: None,
-            title: "Ship the ledger".into(),
-            body: String::new(),
-            deps: vec![],
-            priority: 0,
-            discovered_from: None,
-            discovered_by_session: None,
-            discovered_by_lane: None,
-            origin_plugin: None,
-            origin_ref: None,
-        },
-    )
-    .unwrap();
-    plan_by_an_earlier_session(&store, &item.id);
-    let row = manager
-        .create_with(
-            tracon::session::NewSession {
-                origin: None,
-                channel: "personal".into(),
-                repo_path: repo.to_string_lossy().into_owned(),
-                branch: None,
-                base: None,
-                work_item_id: Some(item.id.clone()),
-                model: "m/a".into(),
-                budget_tokens: Some(1000),
-                initial_prompt: None,
-                node_id: None,
-                phase: tracon::session::Phase::Execute,
-                review_id: None,
-                base_sha: None,
-                workspace_id: None,
-                parent_session: None,
-                continued_from: None,
-                forked_from: None,
-                harness: None,
-                on_exhaustion: None,
-                told_reviews: Vec::new(),
-                execute_on: None,
-                started_by: Default::default(),
-                sessions_budget_tokens: None,
-                also_read: None,
-                request_id: None,
-                project_id: None,
-            },
-            adapter.clone(),
-        )
-        .await
-        .unwrap();
-    let text = first_prompt(&store, &row.id).await;
-    assert!(
-        text.starts_with("Carry out work item **Ship the ledger**"),
-        "{text}"
-    );
-    assert!(text.contains("`plan_read`"), "{text}");
-    assert!(text.contains("`submit_review`"), "{text}");
-    tracon::session::materialize::remove(&planning.id);
-    tracon::session::materialize::remove(&row.id);
 }
 
 /// A repository that prepares its dependencies has that preparation run on a
@@ -3950,7 +3646,6 @@ async fn a_session_starts_with_its_orientation_recorded() {
     );
     assert_eq!(e.payload["trimmed"], false);
     assert!(text.contains("## Work\n"), "{text}");
-    assert!(text.contains("**Add the ledger**"), "{text}");
     assert!(text.contains("plan session"), "{text}");
     assert!(text.contains("`plan_write`"), "{text}");
     // Never in the worktree: the harness gets it as a mounted system-prompt
@@ -3962,10 +3657,10 @@ async fn a_session_starts_with_its_orientation_recorded() {
 }
 
 /// Operator notes several times the whole orientation cap do not cost a
-/// session its task, its phase, its working agreements, or its operator
+/// session its phase, its working agreements, or its operator
 /// directive: the notes are what is cut, and the session is told so.
 #[tokio::test]
-async fn long_operator_notes_do_not_cost_a_session_its_task_or_its_directives() {
+async fn long_operator_notes_do_not_cost_a_session_its_phase_or_its_directives() {
     state::isolate();
     let Orientation { store, row, .. } = orientation_with("crowded", None, 4).await;
 
@@ -3989,7 +3684,6 @@ async fn long_operator_notes_do_not_cost_a_session_its_task_or_its_directives() 
     // still knows what it is doing, under whose rules, and what the
     // operator told it.
     assert!(text.contains("## Work\n"), "{text}");
-    assert!(text.contains("**Add the ledger**"), "{text}");
     assert!(text.contains("plan session"), "{text}");
     assert!(text.contains("`plan_write`"), "{text}");
     assert!(text.contains("review-before-publish"), "{text}");
@@ -4012,26 +3706,30 @@ async fn long_operator_notes_do_not_cost_a_session_its_task_or_its_directives() 
 }
 
 /// Writing the plan keeps it on the session that wrote it and ends the phase,
-/// and nothing is written on the item or among the documents.
+/// and nothing is written among the documents.
 #[tokio::test]
 async fn writing_the_plan_ends_the_plan_phase() {
-    let (store, item, session) =
-        plan_written_with("plan", |_| ("plan_write", json!({"body": PLAN}))).await;
-    assert_eq!(item.phase_plan_slug, None);
-    let slug = tracon::corpus::work::plan_slug(&item.id);
-    assert!(store.doc_get("personal", &slug).unwrap().is_none());
-    let latest = store.item_plan(&item.id).unwrap().unwrap();
-    assert_eq!(latest.session_id, session);
+    let (store, session) = plan_written_with("plan", "plan_write", json!({ "body": PLAN })).await;
+    assert_eq!(
+        tracon::plans::find(&store, &session)
+            .unwrap()
+            .unwrap()
+            .session
+            .as_deref(),
+        Some(session.as_str())
+    );
+    let documents: i64 = store
+        .conn()
+        .query_row("SELECT COUNT(*) FROM document", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(documents, 0);
 }
 
 const PLAN: &str = "# Plan\n\n1. Do it.";
 
-/// Run a plan session until the tool call `write` gives (from the item's id)
-/// has ended it, and check the plan is kept on it.
-async fn plan_written_with(
-    tag: &str,
-    write: impl FnOnce(&str) -> (&'static str, Value),
-) -> (Arc<Store>, tracon_sync::work::WorkItem, String) {
+/// Run a plan session until a call of `tool` has ended it, and check the plan
+/// is kept on it.
+async fn plan_written_with(tag: &str, tool: &str, arguments: Value) -> (Arc<Store>, String) {
     state::isolate();
     let Orientation {
         store,
@@ -4039,11 +3737,9 @@ async fn plan_written_with(
         cfg,
         adapter,
         tools,
-        item,
         row,
         ..
     } = orientation(tag).await;
-    let (tool, arguments) = write(&item.id);
     for _ in 0..300 {
         if store.get_session(&row.id).unwrap().unwrap().state == "running" {
             break;
@@ -4097,8 +3793,7 @@ async fn plan_written_with(
     assert_eq!(said.payload["hash"], kept.hash);
     assert_eq!(said.payload["body"], PLAN);
     tracon::session::materialize::remove(&row.id);
-    let item = store.work_get(&item.id).unwrap().unwrap();
-    (store, item, row.id)
+    (store, row.id)
 }
 
 // ---- a session's turn ends on an open wait ------------------------------
@@ -5527,7 +5222,6 @@ async fn a_review_sent_back_while_its_continuation_is_made_is_told_once() {
         repo_path: old.repo_path.clone(),
         branch: Some(old.branch.clone()),
         base: None,
-        work_item_id: old.work_item_id.clone(),
         model: old.model.clone(),
         budget_tokens: Some(old.budget_tokens),
         initial_prompt: Some(format!("This session continues session {}.", old.id)),
@@ -5978,7 +5672,6 @@ async fn a_harness_that_never_starts_fails_the_session_visibly_and_removes_the_h
                 repo_path: repo.to_string_lossy().into_owned(),
                 branch: None,
                 base: None,
-                work_item_id: None,
                 model: "m/a".into(),
                 budget_tokens: Some(1000),
                 initial_prompt: None,
@@ -7626,30 +7319,46 @@ impl HarnessAdapter for SlowClose {
     }
 }
 
-/// A task closed while its idle session is being suspended ends the session:
-/// the close reaches a supervisor that is putting the session away and reads
-/// no further commands, and the session must not stay suspended on a closed
-/// task.
+/// A change merged while its idle session is being suspended ends the
+/// session: the end reaches a supervisor that is putting the session away and
+/// reads no further commands, and the session must not stay suspended.
 #[tokio::test]
-async fn closing_the_task_while_its_session_suspends_ends_the_session() {
+async fn a_merge_while_its_session_suspends_ends_the_session() {
     state::isolate();
     let slow = Arc::new(SlowClose(FakeAdapter {
         tx: Default::default(),
         tokens: Arc::new(Mutex::new(10)),
     }));
     // Held here: the harness's event stream lives as long as the adapter.
-    let o = orientation_with("suspend-close", Some(slow.clone()), 0).await;
+    let o = orientation_with("suspend-merge", Some(slow.clone()), 0).await;
     let id = o.row.id.clone();
     let session = || o.store.get_session(&id).unwrap().unwrap();
     first_prompt(&o.store, &id).await;
-    for _ in 0..500 {
-        if session().state == "running" && session().turn_active == 0 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    until_row(&o.store, &id, "idle", |s| {
+        s.state == "running" && s.turn_active == 0
+    })
+    .await;
     o.store
         .insert_review(&published_review("rv-sc", &id))
+        .unwrap();
+    o.store
+        .publication_begin(&tracon::store::publication::PublicationBegin {
+            id: "p-sc",
+            review_id: "rv-sc",
+            revision_id: None,
+            candidate_id: "c1",
+            channel: "personal",
+            node_id: "n1",
+            provider: "github",
+            project: "owner/name",
+            base: "main",
+            branch: "feat",
+            head_sha: "abc",
+            instance: "i",
+        })
+        .unwrap();
+    o.store
+        .publication_opened("p-sc", "https://github.test/owner/name/pull/1")
         .unwrap();
 
     // Asked again until it takes: a turn still settling keeps it awake.
@@ -7662,18 +7371,20 @@ async fn closing_the_task_while_its_session_suspends_ends_the_session() {
     }
     assert_eq!(session().state, "suspended", "{:?}", session());
 
-    tracon::lifecycle::close_task(&o.manager, &o.item.id)
-        .await
+    o.store
+        .append_event(&tracon::store::NewEvent {
+            session_id: id.clone(),
+            work_item_id: None,
+            kind: "forge_follow".into(),
+            ref_id: Some("p-sc".into()),
+            payload: json!({ "review_id": "rv-sc", "snapshot": { "state": "merged" } }),
+            at_ms: now_ms(),
+            mono_ms: 0,
+        })
         .unwrap();
-    for _ in 0..500 {
-        if session().state == "closed" {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    let s = session();
-    assert_eq!(s.state, "closed", "{s:?}");
-    assert_eq!(s.end_reason.as_deref(), Some("item_close"));
+    let s = until_row(&o.store, &id, "closed", |s| s.state == "closed").await;
+    assert_eq!(s.end_reason.as_deref(), Some("merged"));
+    tracon::session::materialize::remove(&id);
 }
 
 // ---- asking a session that ended in its own conversation ----------------
@@ -8081,35 +7792,6 @@ async fn a_conversation_that_cannot_be_restored_says_why() {
         .unwrap();
     let removed = o.manager.askable(&id).await.unwrap();
     assert_eq!(removed.reason.as_deref(), Some("its workspace was removed"));
-    tracon::session::materialize::remove(&id);
-}
-
-/// Closing the task ends its session, and the session stays ended: it is not
-/// asked again on a task that is done.
-#[tokio::test]
-async fn a_session_whose_task_closed_is_not_asked_again() {
-    state::isolate();
-    let (o, _adapter, _operator) = reopening("ask-closed-task").await;
-    let id = o.row.id.clone();
-    tracon::lifecycle::close_task(&o.manager, &o.item.id)
-        .await
-        .unwrap();
-    let s = until_row(&o.store, &id, "closed", |s| {
-        s.state == "closed" && !tracon::session::materialize::holds_state(&s.id)
-    })
-    .await;
-    assert_eq!(s.end_reason.as_deref(), Some("item_close"));
-    let askable = o.manager.askable(&id).await.unwrap();
-    assert!(!askable.restorable, "{askable:?}");
-    assert_eq!(askable.reason.as_deref(), Some("its task is closed"));
-    let refused = o
-        .manager
-        .ask(&id, tracon::session::Ask::Message("one more thing".into()))
-        .await
-        .unwrap_err()
-        .to_string();
-    assert!(refused.contains("its task is closed"), "{refused}");
-    assert_eq!(o.store.get_session(&id).unwrap().unwrap().state, "closed");
     tracon::session::materialize::remove(&id);
 }
 
@@ -8664,11 +8346,10 @@ async fn at_start_a_session_left_in_its_sandbox_is_carried_on_and_any_other_remo
 }
 
 /// A session moved here from a peer continues the peer's session across
-/// nodes: it holds the work item the peer's session holds, keeps the project
-/// the package carried, takes the budget it is given, and links back. The
+/// nodes: it keeps the project the package carried, takes the budget it is given, and links back. The
 /// peer's open review stays the peer's: it is not taken over here.
 #[tokio::test]
-async fn a_moved_session_takes_over_a_peers_item_and_project_but_not_its_review() {
+async fn a_moved_session_takes_over_a_peers_project_but_not_its_review() {
     state::isolate();
     let h = Harness::new(1000).await;
     h.store
@@ -8678,31 +8359,11 @@ async fn a_moved_session_takes_over_a_peers_item_and_project_but_not_its_review(
             r#"{"phases":{"execute":{"requires_plan":false}}}"#,
         )
         .unwrap();
-    let item = tracon::corpus::work::create(
-        &h.store,
-        &Bus::new(),
-        "n1",
-        tracon::corpus::work::NewWork {
-            channel: "personal".into(),
-            project_id: None,
-            title: "move me".into(),
-            body: String::new(),
-            deps: vec![],
-            priority: 0,
-            discovered_from: None,
-            discovered_by_session: None,
-            discovered_by_lane: None,
-            origin_plugin: None,
-            origin_ref: None,
-        },
-    )
-    .unwrap();
-    // The peer's session, as it mirrors here: running, holding the item.
-    let template = insert_session_for_item(&h.store, 777, None);
+    // The peer's session, as it mirrors here: running.
+    let template = insert_running_session(&h.store, 777);
     let mut peer = h.store.get_session(&template).unwrap().unwrap();
     peer.id = uuid::Uuid::now_v7().to_string();
     peer.node_id = "n2".into();
-    peer.work_item_id = Some(item.id.clone());
     h.store.ensure_peer_node("n2").unwrap();
     h.store.insert_session(&peer).unwrap();
     let source = peer.id;
@@ -8728,7 +8389,6 @@ async fn a_moved_session_takes_over_a_peers_item_and_project_but_not_its_review(
             repo_path: String::new(),
             branch: Some("feat/moved".into()),
             base: None,
-            work_item_id: Some(item.id.clone()),
             model: "m/a".into(),
             budget_tokens: Some(777),
             initial_prompt: Some("moved here".into()),
@@ -8752,7 +8412,6 @@ async fn a_moved_session_takes_over_a_peers_item_and_project_but_not_its_review(
         })
         .await
         .unwrap();
-    assert_eq!(row.work_item_id.as_deref(), Some(item.id.as_str()));
     assert_eq!(row.project_id.as_deref(), Some("p-moved"));
     assert_eq!(row.budget_tokens, 777);
     assert_eq!(row.continued_from.as_deref(), Some(source.as_str()));
@@ -8967,11 +8626,7 @@ fn fork_git(dir: &std::path::Path, args: &[&str]) -> String {
 /// A source session running here whose workspace is a clone of a forge with
 /// `main`, on `feat/x` with two commits of its own and one file it has not
 /// committed. Returns the session and its head.
-fn forkable_source(
-    h: &Harness,
-    forge_root: &std::path::Path,
-    item: Option<&str>,
-) -> (String, String) {
+fn forkable_source(h: &Harness, forge_root: &std::path::Path) -> (String, String) {
     let forge = forge_root.join("forge.git");
     let seed = forge_root.join("seed");
     std::fs::create_dir_all(&seed).unwrap();
@@ -8987,7 +8642,7 @@ fn forkable_source(
     fork_git(&seed, &["commit", "-qm", "base"]);
     fork_git(&seed, &["push", "-q", forge.to_str().unwrap(), "main"]);
 
-    let source = insert_session_for_item(&h.store, 4321, item);
+    let source = insert_running_session(&h.store, 4321);
     let volume = Config::state_dir()
         .join("local-runtime")
         .join(tracon::workspace::volume_name(&source));
@@ -9019,7 +8674,7 @@ fn forkable_source(
 /// from the source's repository with its commits and its view of the forge,
 /// and only what was committed. It keeps the source's model and budget,
 /// names the source, and is told it is a fork at the head with the note. The
-/// source carries on, keeps its task, and records the fork; the fork is not
+/// source carries on and records the fork; the fork is not
 /// part of the source's lineage.
 #[tokio::test]
 async fn a_fork_on_the_same_node_branches_from_the_sources_workspace_and_leaves_it_running() {
@@ -9032,38 +8687,29 @@ async fn a_fork_on_the_same_node_branches_from_the_sources_workspace_and_leaves_
             r#"{"phases":{"execute":{"requires_plan":false}}}"#,
         )
         .unwrap();
-    let item = tracon::corpus::work::create(
-        &h.store,
-        &Bus::new(),
-        "n1",
-        tracon::corpus::work::NewWork {
-            channel: "personal".into(),
-            project_id: None,
-            title: "the source's task".into(),
-            body: String::new(),
-            deps: vec![],
-            priority: 0,
-            discovered_from: None,
-            discovered_by_session: None,
-            discovered_by_lane: None,
-            origin_plugin: None,
-            origin_ref: None,
-        },
-    )
-    .unwrap();
     let tmp = tempfile::tempdir().unwrap();
-    let (source, head) = forkable_source(&h, tmp.path(), Some(&item.id));
+    let (source, head) = forkable_source(&h, tmp.path());
 
-    // The source's own task is not the fork's to take.
-    let (status, refused) = h
-        .call(
-            "POST",
-            &format!("/api/sessions/{source}/fork"),
-            Some(json!({ "work_item_id": item.id })),
-        )
-        .await;
-    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
-    // Nor is its branch.
+    // A fork is not started on a task: what it is for goes in its note.
+    for body in [
+        json!({ "work_item_id": "it-1" }),
+        json!({ "new_item": { "title": "split off the follow-up" } }),
+    ] {
+        let (status, refused) = h
+            .call(
+                "POST",
+                &format!("/api/sessions/{source}/fork"),
+                Some(body.clone()),
+            )
+            .await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{body}: {refused}"
+        );
+        assert_eq!(refused["error"]["kind"], "unknown_field", "{refused}");
+    }
+    // The source's branch is not the fork's to take.
     let (status, refused) = h
         .call(
             "POST",
@@ -9106,7 +8752,6 @@ async fn a_fork_on_the_same_node_branches_from_the_sources_workspace_and_leaves_
     assert_eq!(row.branch, "feat/x-fork");
     assert_eq!(row.model, "m/a");
     assert_eq!(row.budget_tokens, 4321);
-    assert_eq!(row.work_item_id, None, "the source keeps its task");
     let draft = row.draft.unwrap_or_default();
     assert!(draft.contains("is a fork of"), "{draft}");
     assert!(draft.contains(&head[..12]), "{draft}");
@@ -9114,7 +8759,6 @@ async fn a_fork_on_the_same_node_branches_from_the_sources_workspace_and_leaves_
         draft.contains("try the streaming approach instead"),
         "{draft}"
     );
-    assert!(draft.contains("which stays with it"), "{draft}");
     // Handed the source's bundle here, as a continuation is.
     assert!(draft.contains(&format!("~/handoff/{source}/")), "{draft}");
     assert!(!draft.contains("inherit none"), "{draft}");
@@ -9154,10 +8798,9 @@ async fn a_fork_on_the_same_node_branches_from_the_sources_workspace_and_leaves_
     assert!(!volume.join("scratch.txt").exists());
     assert_eq!(fork_git(&volume, &["status", "--porcelain"]), "");
 
-    // The source runs on, holding its task, and records its fork.
+    // The source runs on, and records its fork.
     let was = h.store.get_session(&source).unwrap().unwrap();
     assert_eq!(was.state, "running");
-    assert_eq!(was.work_item_id.as_deref(), Some(item.id.as_str()));
     let recorded = h
         .store
         .session_events_of_kind(&source, "forked")
@@ -9177,15 +8820,12 @@ async fn a_fork_on_the_same_node_branches_from_the_sources_workspace_and_leaves_
         .collect();
     assert_eq!(lineage, vec![source.clone()], "a fork continues nothing");
 
-    // A second fork, on a new task of its own, takes the next free branch.
+    // A second fork takes the next free branch.
     let (status, again) = h
         .call(
             "POST",
             &format!("/api/sessions/{source}/fork"),
-            Some(json!({
-                "new_item": { "title": "split off the follow-up" },
-                "budget_tokens": 99,
-            })),
+            Some(json!({ "budget_tokens": 99 })),
         )
         .await;
     assert_eq!(status, StatusCode::CREATED, "{again}");
@@ -9196,12 +8836,6 @@ async fn a_fork_on_the_same_node_branches_from_the_sources_workspace_and_leaves_
         .unwrap()
         .unwrap();
     assert_eq!(second.budget_tokens, 99);
-    let task = second.work_item_id.expect("a task of its own");
-    assert_ne!(task, item.id);
-    assert_eq!(
-        h.store.work_get(&task).unwrap().unwrap().title,
-        "split off the follow-up"
-    );
     assert_eq!(second.phase, "execute");
     let forks = h
         .store
@@ -9326,6 +8960,10 @@ async fn a_fork_from_another_node_starts_here_once_its_package_is_staged() {
                 fork: fork.then(|| tracon::transfers::TransferFork {
                     branch: "work-fork".into(),
                     budget_tokens: Some(4242),
+                    new_item: Some(tracon::transfers::ForkItem {
+                        title: "split off the follow-up".into(),
+                        body: "Only the parser.".into(),
+                    }),
                     ..Default::default()
                 }),
                 handoff: fork.then(|| handed.clone()),
@@ -9400,10 +9038,10 @@ async fn a_fork_from_another_node_starts_here_once_its_package_is_staged() {
     assert!(draft.contains("is a fork of"), "{draft}");
     assert!(draft.contains(&head[..12]), "{draft}");
     assert!(draft.contains("try it without the cache"), "{draft}");
-    assert!(
-        draft.contains("the-sources-task, which stays with it"),
-        "{draft}"
-    );
+    assert!(!draft.contains("the-sources-task"), "{draft}");
+    // An older node's new task for the fork arrives as its words.
+    assert!(draft.contains("split off the follow-up"), "{draft}");
+    assert!(draft.contains("Only the parser."), "{draft}");
     assert!(draft.contains("> make the cache optional"), "{draft}");
     assert!(
         draft.contains(&format!("~/handoff/{source_session}/")),

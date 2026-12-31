@@ -554,7 +554,7 @@ const DATA = {
     holding('evidence', 'Candidates and evidence', 'candidate', 342, 41_009_152, null, 'Kept; a review may already be published.'),
     holding('documents', 'Stored documents', 'document', 63, 4_812_800, null, 'This node only, and read-only: the documents an older release wrote. `tracon doc export` writes them out as files, and `tracon gc --documents --apply` then removes them.'),
     holding('memories', 'Memories', 'memory', 1, 812, { path: '/memories', label: 'Memories, one at a time' }, "Deletes replicate to the channel's nodes and the hub, and leave recall."),
-    holding('work', 'Work items', 'work item', 118, 902_144, { path: '/tasks', label: 'Tasks, one item at a time' }, "Deletes replicate to the channel's nodes and the hub. Sessions keep their record."),
+    holding('work', 'Stored tasks', 'task', 118, 902_144, null, 'This node only, and read-only: the tasks an older release kept. `tracon work export` prints them all.'),
     holding('index', 'Search index', 'vector', 24_610, 25_165_824, null, 'Rebuilt from memories. Not replicated.'),
     holding('workspaces', 'Workspaces', 'workspace', 37, 5_402_198_016, RUNTIME, 'This node only. Removing one ends resuming, exporting and restoring.'),
     holding('harness', 'Harness state', 'session', 211, 1_133_510_656, RUNTIME, 'This node only. Removing one ends resuming the session.'),

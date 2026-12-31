@@ -180,3 +180,23 @@ pub fn stored_html_document(
         .unwrap();
     }
 }
+
+/// A task as an older release stored it, open: nothing writes one now.
+pub fn stored_task(
+    store: &tracon::store::Store,
+    channel: &str,
+    title: &str,
+    body: &str,
+) -> tracon::store::tasks::StoredTask {
+    let id = tracon::corpus::hash_body(&format!("{channel}\n{title}"));
+    store
+        .conn()
+        .execute(
+            "INSERT INTO work_item (id, channel, title, body, state, deps_json, priority, site,
+                                    site_seq, hlc_ms, created_ms, updated_ms)
+             VALUES (?1, ?2, ?3, ?4, 'open', '[]', 0, 'n1', 1, 1, 1, 1)",
+            rusqlite::params![id, channel, title, body],
+        )
+        .unwrap();
+    store.stored_task(&id).unwrap().unwrap()
+}

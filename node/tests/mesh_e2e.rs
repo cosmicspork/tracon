@@ -396,16 +396,7 @@ async fn a_session_on_b_is_driven_from_a() {
     let (_, mesh) = call(&a.app, "GET", "/api/mesh", None).await;
     assert_eq!(mesh["hub"]["state"], "connected");
 
-    // Start a session on B from A's API. B validates it against its own
-    // ledger, so the item is minted there.
-    let (st, item) = call(
-        &b.app,
-        "POST",
-        "/api/work",
-        Some(json!({"channel": "personal", "title": "Run on B"})),
-    )
-    .await;
-    assert_eq!(st, StatusCode::OK, "{item}");
+    // Start a session on B from A's API.
     // B resolves the repository on its own disk, and refuses there, before
     // it writes a session, whatever it would refuse from its own operator:
     // a host checkout, and a directory in managed storage that is not a
@@ -431,7 +422,7 @@ async fn a_session_on_b_is_driven_from_a() {
             "/api/sessions",
             Some(
                 json!({"channel": "personal", "repo_path": repo, "model": "m/a",
-                        "node_id": bi, "work_item_id": item["id"], "phase": "plan"}),
+                        "node_id": bi, "phase": "plan"}),
             ),
         )
         .await;
@@ -447,20 +438,13 @@ async fn a_session_on_b_is_driven_from_a() {
 
     // An older sender forwards its own clone's path, under a state directory
     // B does not have: B reads the repository it names and takes that.
-    let (_, older_item) = call(
-        &b.app,
-        "POST",
-        "/api/work",
-        Some(json!({"channel": "personal", "title": "Run on B, sent by an older A"})),
-    )
-    .await;
     let (st, row) = call(
         &a.app,
         "POST",
         "/api/sessions",
         Some(json!({"channel": "personal",
                 "repo_path": "/home/older/.local/state/tracon/repos/forge.invalid/e2e/older-sender",
-                "model": "m/a", "node_id": bi, "work_item_id": older_item["id"], "phase": "plan"})),
+                "model": "m/a", "node_id": bi, "phase": "plan"})),
     )
     .await;
     assert_eq!(st, StatusCode::CREATED, "{row}");
@@ -479,7 +463,7 @@ async fn a_session_on_b_is_driven_from_a() {
         "/api/sessions",
         Some(
             json!({"channel": "personal", "repo_path": "forge.invalid/e2e/driven-from-a",
-                    "model": "m/a", "node_id": bi, "work_item_id": item["id"], "phase": "plan"}),
+                    "model": "m/a", "node_id": bi, "phase": "plan"}),
         ),
     )
     .await;
@@ -716,20 +700,13 @@ async fn prompt_answer_and_kill_forward_to_the_owner() {
     let bi = b.id.node_id();
 
     // A running session on B, planted directly so the fake harness is live.
-    let (_, item) = call(
-        &b.app,
-        "POST",
-        "/api/work",
-        Some(json!({"channel": "personal", "title": "Planted"})),
-    )
-    .await;
     let (st, row) = call(
         &b.app,
         "POST",
         "/api/sessions",
         Some(
             json!({"channel": "personal", "repo_path": "forge.invalid/o/r", "model": "m/a",
-                    "work_item_id": item["id"], "phase": "plan"}),
+                    "phase": "plan"}),
         ),
     )
     .await;
@@ -2494,16 +2471,8 @@ async fn a_create_answered_late_is_unknown_and_retried_with_its_request_id_once(
     )
     .await;
     let bi = b.id.node_id();
-    let (st, item) = call(
-        &b.app,
-        "POST",
-        "/api/work",
-        Some(json!({"channel": "personal", "title": "Slow on B"})),
-    )
-    .await;
-    assert_eq!(st, StatusCode::OK, "{item}");
     let spec = json!({"channel": "personal", "repo_path": "forge.invalid/e2e/slow-owner",
-                      "model": "m/a", "node_id": bi, "work_item_id": item["id"],
+                      "model": "m/a", "node_id": bi,
                       "phase": "plan", "request_id": "req-slow-1"});
 
     let (st, v) = call(&a.app, "POST", "/api/sessions", Some(spec.clone())).await;
@@ -2511,7 +2480,7 @@ async fn a_create_answered_late_is_unknown_and_retried_with_its_request_id_once(
     assert_eq!(v["error"]["kind"], "outcome_unknown", "{v}");
     assert_eq!(v["error"]["request_id"], "req-slow-1", "{v}");
     let said = v["error"]["message"].as_str().unwrap();
-    assert!(said.contains("tracon work show"), "{said}");
+    assert!(said.contains("the sessions list"), "{said}");
     assert!(said.contains("req-slow-1"), "{said}");
     assert!(!said.contains("unreachable"), "{said}");
 
@@ -2555,15 +2524,8 @@ async fn a_create_answered_late_is_unknown_and_retried_with_its_request_id_once(
         .await
         .unwrap();
     assert_eq!(again["id"], made.id.as_str(), "{again}");
-    let on_item = |store: &Store| {
-        store
-            .list_sessions(None)
-            .unwrap()
-            .into_iter()
-            .filter(|s| s.work_item_id.as_deref() == item["id"].as_str())
-            .count()
-    };
-    assert_eq!(on_item(&b.store), 1, "one session on the owner");
+    let made_on = |store: &Store| store.list_sessions(None).unwrap().len();
+    assert_eq!(made_on(&b.store), 1, "one session on the owner");
 
     // Known to be away: refused up front, and nothing is sent.
     a.store.set_reachable(&bi, false).unwrap();
@@ -2578,7 +2540,7 @@ async fn a_create_answered_late_is_unknown_and_retried_with_its_request_id_once(
         .session_by_request(&bi, "personal", "req-away-1")
         .unwrap()
         .is_none());
-    assert_eq!(on_item(&b.store), 1);
+    assert_eq!(made_on(&b.store), 1);
 }
 
 /// A build that cannot read a command answers it, so a newer sender is told

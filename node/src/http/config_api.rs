@@ -1545,10 +1545,10 @@ mod tests {
         assert_eq!(errors[0].key, "placement.repo.client");
     }
 
-    /// What configured the node's own documents, and the preview's old names,
+    /// What configured the node's own documents and tasks, and the preview's old names,
     /// are not keys an edit may set; one that removes them clears them out.
     #[test]
-    fn an_edit_setting_a_retired_docs_key_is_refused_and_removing_it_is_not() {
+    fn an_edit_setting_a_retired_docs_or_work_key_is_refused_and_removing_it_is_not() {
         let s = |v: &str| toml::Value::String(v.into());
         for (key, value) in [
             ("docs.export_dir", s("~/notes")),
@@ -1557,6 +1557,8 @@ mod tests {
             ("docs.preview_listen", s("127.0.0.1:7499")),
             ("docs.preview_url", s("https://preview.example")),
             ("docs.kind[0].label", s("Runbook")),
+            ("work.default_priority", toml::Value::Integer(2)),
+            ("work.priority[0].name", s("Urgent")),
         ] {
             let errors = check_named(&[op_set(key, value)], Editor::Local);
             assert_eq!(errors.len(), 1, "{key}");

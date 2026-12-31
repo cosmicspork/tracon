@@ -103,7 +103,7 @@ fn refuse_unknown(unknown: &[&String], known: &[&str]) -> Refusal {
 }
 
 /// The known field `key` most likely meant: one it is a prefix of or that is
-/// a prefix of it (`work_item` for `work_item_id`), else one within two
+/// a prefix of it (`review` for `review_id`), else one within two
 /// edits. None when nothing is that close.
 fn suggest<'a>(key: &str, known: &[&'a str]) -> Option<&'a str> {
     let key = key.to_ascii_lowercase();
@@ -195,15 +195,15 @@ mod tests {
     #[tokio::test]
     async fn an_unknown_key_is_refused_by_name_with_the_field_it_meant() {
         let mut v = base();
-        v["work_item"] = json!("w1");
+        v["review"] = json!("r1");
         let body = body(from_value::<NewSession>(v).unwrap_err()).await;
         assert_eq!(body["error"]["kind"], "unknown_field", "{body}");
         assert_eq!(
             body["error"]["message"],
-            "unknown field \"work_item\"; did you mean \"work_item_id\"?"
+            "unknown field \"review\"; did you mean \"review_id\"?"
         );
-        assert_eq!(body["error"]["fields"][0]["field"], "work_item");
-        assert_eq!(body["error"]["fields"][0]["suggestion"], "work_item_id");
+        assert_eq!(body["error"]["fields"][0]["field"], "review");
+        assert_eq!(body["error"]["fields"][0]["suggestion"], "review_id");
     }
 
     #[tokio::test]
@@ -232,7 +232,6 @@ mod tests {
         for key in [
             "branch",
             "base",
-            "work_item_id",
             "initial_prompt",
             "node_id",
             "review_id",
@@ -251,7 +250,7 @@ mod tests {
         v["told_reviews"] = json!(["r"]);
         v["on_exhaustion"] = Value::Null;
         let spec: NewSession = from_value(v).unwrap();
-        assert_eq!(spec.work_item_id.as_deref(), Some("x"));
+        assert_eq!(spec.review_id.as_deref(), Some("x"));
         // And what the node writes, read back, is read strictly too.
         let again = serde_json::to_value(&spec).unwrap();
         assert!(from_value::<NewSession>(again).is_ok());
@@ -268,8 +267,8 @@ mod tests {
 
     #[test]
     fn suggestions_are_close_or_absent() {
-        let known = &["work_item_id", "channel", "repo_path", "model"];
-        assert_eq!(suggest("work_item", known), Some("work_item_id"));
+        let known = &["review_id", "channel", "repo_path", "model"];
+        assert_eq!(suggest("review", known), Some("review_id"));
         assert_eq!(suggest("modle", known), Some("model"));
         assert_eq!(suggest("repo", known), Some("repo_path"));
         assert_eq!(suggest("xyz", known), None);

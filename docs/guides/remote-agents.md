@@ -30,9 +30,6 @@ grants as every other call:
   it keeps is the whole channel's (scope `global`). The MCP `instructions` it is
   given on connecting index the channel's memories and ask it to retain what it
   learns;
-- work items: `work_list`, `work_show`, `work_ready`, `work_discover`,
-  `work_update`. What it files is marked with its lane and belongs to the whole
-  channel; it never closes or deletes an item;
 - every tool of the channel's plugins, each as its plugin's entry and the
   policy decide (a plugin sees an `agent` caller whose harness is
   `remote:<gateway>`);

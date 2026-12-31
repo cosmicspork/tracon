@@ -739,12 +739,9 @@ impl Store {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
             "SELECT a.*, s.channel AS intent_channel, s.phase AS intent_phase,
-                    s.branch AS intent_branch, s.state AS intent_session_state,
-                    s.work_item_id AS intent_work_item_id,
-                    w.title AS intent_work_item_title
+                    s.branch AS intent_branch, s.state AS intent_session_state
              FROM approval a
              LEFT JOIN session s ON s.id = a.session_id
-             LEFT JOIN work_item w ON w.id = s.work_item_id AND w.deleted = 0
              WHERE a.state='pending' AND a.expires_ms > ?1 ORDER BY a.created_ms ASC",
         )?;
         let rows = stmt
@@ -756,8 +753,6 @@ impl Store {
                         .or_else(|| Some(approval.channel.clone())),
                     phase: r.get("intent_phase")?,
                     branch: r.get("intent_branch")?,
-                    work_item_id: r.get("intent_work_item_id")?,
-                    work_item_title: r.get("intent_work_item_title")?,
                     session_state: r.get("intent_session_state")?,
                 };
                 let options = match approval.tool.as_str() {

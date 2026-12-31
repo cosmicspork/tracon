@@ -661,8 +661,8 @@ fn shares() -> bool {
 pub enum Command {
     Create {
         spec: Value,
-        /// A self-authored causal prerequisite, applied before starting a
-        /// composed task. Older senders omit it; no other record may ride here.
+        /// The task an older sender's session starts on. Nothing sends one
+        /// now, and a node that keeps no tasks refuses the start.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         work_item: Option<Change>,
     },
