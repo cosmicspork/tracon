@@ -30,8 +30,8 @@ External harnesses can use the broker too, with a deliberately narrower guarante
 never need its credentials, but do not gain its isolation.
 
 Your work should outlive the tool. Workspaces outlive sessions, a session can move
-to another node with its branch history, documents can be exported, and candidate
-packages carry their files and evidence outside the node. The whole node exports
+to another node with its branch history, and candidate packages carry their files
+and evidence outside the node. The whole node exports
 as one signed JSONL file ([data contract v1](docs/reference/data-contract.md)) that
 reads with nothing running; importing it back is a later contract.
 
@@ -205,7 +205,7 @@ failed. That refusal is the design working, not a bug to route around.
 - [Starting work](docs/guides/sessions.md): credentials, what a session is told, review before publish, repository recipes, review sessions, asking and stopping.
 - [Plugins and other MCP servers](docs/guides/plugins.md): installing and allowing plugins, their pages, SQL and Jira.
 - [Using the tools from your own harness](docs/guides/external-harness.md): attaching Claude Code or another harness you run yourself.
-- [Agents off this host](docs/guides/remote-agents.md): admitting agents through agentgateway, as who its signed token names, to a channel's issues, documents, memories, work items and plugins.
+- [Agents off this host](docs/guides/remote-agents.md): admitting agents through agentgateway, as who its signed token names, to a channel's issues, memories, work items and plugins.
 - [More nodes](docs/guides/mesh.md): the hub, enrolling nodes, channels across machines, moving and forking sessions.
 - [Running a node elsewhere](docs/guides/install.md): Kubernetes, a Mac with Apple Containerization, building from source, and what happens when a sandbox's connection drops or the node restarts.
 
@@ -242,7 +242,7 @@ Planned work is tracked as [GitHub issues](https://github.com/cosmicspork/tracon
 | **phase** | `plan` (ends by writing the plan), `execute` (does the work, submits), `review` (a fresh session reads the diff). |
 | **queue** | What is waiting on you, across all nodes: the first thing the home shows under the composer. |
 | **promotion** | A lesson an agent retained, waiting for your nightly yes/no before it enters memory. |
-| **corpus** | Markdown documents, HTML bundles, and memories; replicated and meant to outlive the tooling. |
+| **corpus** | Memories; replicated and meant to outlive the tooling. |
 | **policy** | The signed bundle deciding what runs unasked, what is refused with a reason, and what reaches the queue. |
 
 ## Escape hatch

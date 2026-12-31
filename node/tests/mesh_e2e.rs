@@ -1619,6 +1619,62 @@ async fn a_mirrored_review_is_read_from_the_node_that_holds_it() {
     assert!(v["evidence"].is_null());
 }
 
+/// What an agent on B showed is opened from A: read from B the first time,
+/// from what A kept of it after that, and never taken for A's own.
+#[tokio::test]
+async fn a_page_shown_on_b_is_opened_from_a() {
+    state::isolate();
+    let (a, b) = pair().await;
+    let bi = b.id.node_id();
+    let files = vec![
+        tracon::corpus::html::HtmlFile {
+            path: "index.html".into(),
+            bytes: b"<title>Shown</title><img src=shot.png>".to_vec(),
+        },
+        tracon::corpus::html::HtmlFile {
+            path: "shot.png".into(),
+            bytes: vec![7; 1_200_000],
+        },
+    ];
+    let shown = b
+        .store
+        .insert_shown_page(&bi, "personal", "shown-1", "index.html", files)
+        .unwrap();
+    let here = "/api/shown/personal/shown-1/preview";
+    let there = format!("{here}?node={bi}");
+
+    let (st, v) = call(&a.app, "POST", here, None).await;
+    assert_eq!(st, StatusCode::NOT_FOUND, "A showed no such page: {v}");
+    let (st, v) = call(&a.app, "POST", &there, None).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert!(v["url"].as_str().unwrap().ends_with("/index.html"), "{v}");
+    let kept = a
+        .store
+        .shown_page(&bi, "personal", "shown-1")
+        .unwrap()
+        .unwrap();
+    assert_eq!(kept.hash, shown.hash);
+    let (_, shot) = a
+        .store
+        .shown_page_file(&kept.id, "shot.png")
+        .unwrap()
+        .unwrap();
+    assert_eq!(shot, vec![7; 1_200_000]);
+    let (st, _) = call(&a.app, "POST", here, None).await;
+    assert_eq!(st, StatusCode::NOT_FOUND, "still not A's own");
+
+    // One B never showed is refused in B's name; with B away, what was
+    // opened still opens and what was not says why it cannot.
+    let other = format!("/api/shown/personal/shown-2/preview?node={bi}");
+    let (st, v) = call(&a.app, "POST", &other, None).await;
+    assert_eq!(st, StatusCode::NOT_FOUND, "{v}");
+    a.store.set_reachable(&bi, false).unwrap();
+    let (st, v) = call(&a.app, "POST", &there, None).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let (st, v) = call(&a.app, "POST", &other, None).await;
+    assert_eq!(st, StatusCode::GATEWAY_TIMEOUT, "{v}");
+}
+
 /// A watching peer reads the whole detail from the owner once; after that
 /// the owner pushes what changes (here its reviewer's verdict), and the page
 /// here reads it again from what this node holds, without asking the owner.

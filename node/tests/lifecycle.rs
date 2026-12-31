@@ -49,19 +49,13 @@ fn new_item(h: &Harness, title: &str, deps: Vec<String>) -> tracon_sync::work::W
 /// document its item points at. Nothing writes one now; it is still read.
 fn write_plan(h: &Harness, item: &str) -> String {
     let slug = tracon::corpus::work::plan_slug(item);
-    tracon::corpus::write(
+    support::rows::stored_document(
         &h.store,
-        &h.bus,
-        "n1",
         "personal",
-        "document",
-        tracon_sync::ChangeOp::Upsert,
         &slug,
-        json!({"channel": "personal", "slug": slug, "kind": "plan",
-               "title": "Plan", "body": "Add the table, then the view.",
-               "pinned": false, "hash": "p", "created_ms": now_ms(), "updated_ms": now_ms()}),
-    )
-    .unwrap();
+        "Add the table, then the view.",
+        false,
+    );
     h.store
         .conn()
         .execute(

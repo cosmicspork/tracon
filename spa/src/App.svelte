@@ -208,7 +208,7 @@
 {:else if homeConfirming.ask}
   <HomeConfirm ask={homeConfirming.ask} ondone={closeHomeConfirm} />
 {:else if screen.name === 'shown-preview'}
-  <ShownPreview channel={screen.channel} slug={screen.slug} />
+  <ShownPreview channel={screen.channel} slug={screen.slug} node={new URLSearchParams(router.search).get('node') ?? ''} />
 {:else}
 <div class="shell" class:narrow={collapsed}>
   <nav class="rail">

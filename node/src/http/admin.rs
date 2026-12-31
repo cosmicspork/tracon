@@ -699,6 +699,34 @@ pub async fn storage(
     Ok(Json(out))
 }
 
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct DocumentSweep {
+    /// Remove them; without it, only say what would go.
+    #[serde(default)]
+    apply: bool,
+}
+
+/// `POST /api/maintenance/documents`: the documents an older release stored,
+/// by channel, removed only with `apply`. Done at the node, as the storage
+/// sweep is, and never by the schedule: this is their last copy here.
+pub async fn stored_documents(
+    _local: Loopback,
+    State(s): State<AppState>,
+    body: Option<Json<DocumentSweep>>,
+) -> ApiResult<Json<Value>> {
+    let apply = body.is_some_and(|Json(body)| body.apply);
+    let channels = s.store().stored_documents()?;
+    if apply {
+        s.store().remove_stored_documents()?;
+        tracing::info!(
+            documents = channels.iter().map(|c| c.documents).sum::<i64>(),
+            "stored documents removed"
+        );
+    }
+    Ok(Json(json!({ "applied": apply, "channels": channels })))
+}
+
 /// The scheduled sweep (`[gc]`): when it last ran and what it did, when it
 /// runs next, and all that as the line Settings and `tracon gc` show.
 fn scheduled() -> Value {

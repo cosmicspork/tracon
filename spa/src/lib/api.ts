@@ -861,9 +861,16 @@ export const api = {
    */
   previewApproval: (id: string, args: Record<string, unknown>) =>
     call<Pick<ApprovalDetails, 'preview' | 'allow_blocked' | 'plugin'>>('POST', `/api/approvals/${id}/preview`, { arguments: args }),
-  /** Mint an isolated preview of one piece of shown work's page or files. */
-  previewShown: (channel: string, slug: string) =>
-    call<{ url: string; expires_ms: number }>('POST', `/api/shown/${channel}/${slug}/preview`),
+  /**
+   * Mint an isolated preview of one piece of shown work's page or files.
+   * `node` is the peer it was shown on, which this node reads it from; empty
+   * is this node.
+   */
+  previewShown: (channel: string, slug: string, node = '') =>
+    call<{ url: string; expires_ms: number }>(
+      'POST',
+      `/api/shown/${channel}/${slug}/preview${node ? `?${new URLSearchParams({ node })}` : ''}`,
+    ),
   // Memories: browse a channel's, edit one's body in place, or delete it.
   memories: (channel: string, state?: string) => {
     const q = new URLSearchParams({ channel })

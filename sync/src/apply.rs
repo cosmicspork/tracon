@@ -364,7 +364,9 @@ fn json_to_sql(v: &Value) -> rusqlite::types::Value {
 }
 
 /// This site's own changes on a channel after a sequence number, for a
-/// backfill request. Only `site == self` rows: a node speaks for itself.
+/// backfill request. Only `site == self` rows: a node speaks for itself. A
+/// change to a table that no longer replicates stays in the log and is left
+/// out.
 pub fn changes_of_site_after(
     conn: &Connection,
     site: &str,
@@ -372,10 +374,16 @@ pub fn changes_of_site_after(
     after: i64,
     limit: usize,
 ) -> Result<Vec<Change>> {
-    let mut stmt = conn.prepare(
+    let retired = crate::RETIRED_TABLES
+        .iter()
+        .map(|table| format!("'{table}'"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut stmt = conn.prepare(&format!(
         "SELECT tbl, op, record_id, site_seq, hlc_ms, hlc_ctr, row_json FROM change_log
-         WHERE site = ?1 AND channel = ?2 AND site_seq > ?3 ORDER BY site_seq ASC LIMIT ?4",
-    )?;
+         WHERE site = ?1 AND channel = ?2 AND site_seq > ?3 AND tbl NOT IN ({retired})
+         ORDER BY site_seq ASC LIMIT ?4"
+    ))?;
     let rows = stmt.query_map(params![site, channel, after, limit as i64], |r| {
         let op: String = r.get(1)?;
         let row_json: Option<String> = r.get(6)?;
@@ -419,7 +427,8 @@ pub fn sites_on_channel(conn: &Connection, channel: &str) -> Result<Vec<String>>
 /// long enough that a straggling older upsert still loses to them.
 pub fn prune_tombstones(conn: &Connection, older_than_ms: i64) -> Result<usize> {
     let mut n = 0;
-    for (table, _) in crate::TABLES {
+    let tables = crate::TABLES.iter().map(|(table, _)| table);
+    for table in tables.chain(crate::RETIRED_TABLES) {
         n += conn.execute(
             &format!("DELETE FROM {table} WHERE deleted = 1 AND hlc_ms < ?1"),
             [older_than_ms],
@@ -443,13 +452,13 @@ mod tests {
         c
     }
 
-    fn doc(slug: &str, body: &str) -> Value {
-        json!({"channel": "personal", "slug": slug, "kind": "guide", "title": slug, "body": body, "hash": "h", "created_ms": 1, "updated_ms": 1})
+    fn fact(about: &str, body: &str) -> Value {
+        json!({"channel": "personal", "scope": "project", "scope_ref": about, "kind": "fact", "body": body, "created_ms": 1, "updated_ms": 1})
     }
 
     fn dump(conn: &Connection) -> Vec<(String, String, i64)> {
         let mut stmt = conn
-            .prepare("SELECT id, body, deleted FROM document ORDER BY id")
+            .prepare("SELECT id, body, deleted FROM memory ORDER BY id")
             .unwrap();
         stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
             .unwrap()
@@ -464,10 +473,10 @@ mod tests {
             &mut a,
             "A",
             "personal",
-            "document",
+            "memory",
             ChangeOp::Upsert,
             "d1",
-            doc("x", "one"),
+            fact("x", "one"),
             1000,
         )
         .unwrap();
@@ -476,10 +485,10 @@ mod tests {
             &mut a,
             "A",
             "personal",
-            "document",
+            "memory",
             ChangeOp::Upsert,
             "d1",
-            doc("x", "two"),
+            fact("x", "two"),
             1000,
         )
         .unwrap();
@@ -504,10 +513,10 @@ mod tests {
             &mut a,
             "A",
             "personal",
-            "document",
+            "memory",
             ChangeOp::Upsert,
             "d1",
-            doc("x", "from a"),
+            fact("x", "from a"),
             1000,
         )
         .unwrap();
@@ -515,10 +524,10 @@ mod tests {
             &mut b,
             "B",
             "personal",
-            "document",
+            "memory",
             ChangeOp::Upsert,
             "d1",
-            doc("x", "from b"),
+            fact("x", "from b"),
             1001,
         )
         .unwrap();
@@ -526,10 +535,10 @@ mod tests {
             &mut b,
             "B",
             "personal",
-            "document",
+            "memory",
             ChangeOp::Upsert,
             "d2",
-            doc("y", "only b"),
+            fact("y", "only b"),
             1002,
         )
         .unwrap();
@@ -577,10 +586,10 @@ mod tests {
             &mut a,
             "A",
             "personal",
-            "document",
+            "memory",
             ChangeOp::Upsert,
             "d1",
-            doc("x", "a"),
+            fact("x", "a"),
             1000,
         )
         .unwrap();
@@ -616,10 +625,10 @@ mod tests {
             &mut a,
             "A",
             "personal",
-            "document",
+            "memory",
             ChangeOp::Upsert,
             "d1",
-            doc("x", "safe"),
+            fact("x", "safe"),
             1000,
         )
         .unwrap();
@@ -638,7 +647,7 @@ mod tests {
             &mut a,
             "A",
             "personal",
-            "document",
+            "memory",
             ChangeOp::Upsert,
             "d2",
             json!({"channel": "work"}),
@@ -648,23 +657,21 @@ mod tests {
 
         apply_changes(&mut b, "A", "personal", &[local], 2000).unwrap();
         let moved = Change {
-            table: "document".into(),
+            table: "memory".into(),
             op: ChangeOp::Upsert,
             id: "d1".into(),
             site: "C".into(),
             site_seq: 1,
             hlc_ms: 3000,
             hlc_ctr: 0,
-            row: json!({"channel": "work", "slug": "x", "kind": "guide"}),
+            row: json!({"channel": "work", "kind": "fact"}),
         };
         assert_eq!(
             apply_changes(&mut b, "C", "work", &[moved], 3000).unwrap(),
             vec![Applied::Malformed]
         );
         let stored_channel: String = b
-            .query_row("SELECT channel FROM document WHERE id='d1'", [], |r| {
-                r.get(0)
-            })
+            .query_row("SELECT channel FROM memory WHERE id='d1'", [], |r| r.get(0))
             .unwrap();
         assert_eq!(stored_channel, "personal");
     }
@@ -673,14 +680,14 @@ mod tests {
     fn invalid_remote_clock_is_rejected_without_poisoning_local_writes() {
         let mut b = db();
         let poisoned = Change {
-            table: "document".into(),
+            table: "memory".into(),
             op: ChangeOp::Upsert,
             id: "d1".into(),
             site: "A".into(),
             site_seq: 1,
             hlc_ms: i64::MAX,
             hlc_ctr: u32::MAX,
-            row: doc("x", "poison"),
+            row: fact("x", "poison"),
         };
         assert_eq!(
             apply_changes(&mut b, "A", "personal", &[poisoned], 2000).unwrap(),
@@ -690,10 +697,10 @@ mod tests {
             &mut b,
             "B",
             "personal",
-            "document",
+            "memory",
             ChangeOp::Upsert,
             "d2",
-            doc("x", "safe"),
+            fact("x", "safe"),
             2001,
         )
         .is_ok());
@@ -707,10 +714,10 @@ mod tests {
             &mut a,
             "A",
             "personal",
-            "document",
+            "memory",
             ChangeOp::Upsert,
             "d1",
-            doc("x", "secret"),
+            fact("x", "secret"),
             1000,
         )
         .unwrap();
@@ -719,7 +726,7 @@ mod tests {
             &mut b,
             "B",
             "personal",
-            "document",
+            "memory",
             ChangeOp::Delete,
             "d1",
             Value::Null,
@@ -743,6 +750,67 @@ mod tests {
         // Pruning removes it once old enough.
         assert_eq!(prune_tombstones(&c, 2001).unwrap(), 1);
         assert!(dump(&c).is_empty());
+    }
+
+    /// Documents replicated until they left the node. What each replica holds
+    /// of them stays, is not sent again, and an older peer's change to one is
+    /// dropped without holding up the rest of what it sent.
+    #[test]
+    fn a_table_that_no_longer_replicates_is_neither_sent_nor_taken() {
+        let mut a = db();
+        a.execute_batch(
+            "INSERT INTO change_log (site, site_seq, channel, tbl, op, record_id, hlc_ms, hlc_ctr,
+                                     row_json, applied, created_ms)
+             VALUES ('A', 1, 'personal', 'document', 'upsert', 'd1', 500, 0,
+                     '{\"channel\":\"personal\",\"slug\":\"guide-x\"}', 1, 500);",
+        )
+        .unwrap();
+        let kept = write_change(
+            &mut a,
+            "A",
+            "personal",
+            "memory",
+            ChangeOp::Upsert,
+            "m1",
+            fact("x", "kept"),
+            1000,
+        )
+        .unwrap();
+        assert_eq!(kept.site_seq, 2, "its place in the log is not reused");
+        assert_eq!(
+            changes_of_site_after(&a, "A", "personal", 0, 10).unwrap(),
+            vec![kept.clone()]
+        );
+
+        let mut b = db();
+        for table in crate::RETIRED_TABLES {
+            assert!(write_change(
+                &mut b,
+                "B",
+                "personal",
+                table,
+                ChangeOp::Upsert,
+                "d2",
+                json!({"channel": "personal"}),
+                1000,
+            )
+            .is_err());
+        }
+        let older = Change {
+            table: "document".into(),
+            id: "d1".into(),
+            site_seq: 1,
+            row: json!({"channel": "personal", "slug": "guide-x"}),
+            ..kept.clone()
+        };
+        assert_eq!(
+            apply_changes(&mut b, "A", "personal", &[older, kept], 2000).unwrap(),
+            vec![Applied::Malformed, Applied::Stored]
+        );
+        let documents: i64 = b
+            .query_row("SELECT COUNT(*) FROM document", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(documents, 0);
     }
 
     #[test]

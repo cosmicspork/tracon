@@ -9,7 +9,6 @@ use crate::mcp::docs::title_of;
 pub const MAX_BUNDLE_BYTES: usize = 20 * 1024 * 1024;
 pub const MAX_FILE_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_FILES: usize = 256;
-pub const CHUNK_BYTES: usize = 256 * 1024;
 
 const HASH_DOMAIN: &[u8] = b"tracon/html-bundle/v1";
 

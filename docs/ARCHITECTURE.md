@@ -2291,9 +2291,15 @@ distances are never compared, so a search across channels fuses a list for each 
 
 The node kept documents too, until they moved to a service of their own (share), which a
 node reaches as an `[[mcp_server]]`. What an older release stored stays in the store,
-read-only, and `tracon doc export` writes it out as files; the tables remain because
-`show_work` keeps its pages in them. A document the operator had pinned to a channel
-became one of its operator notes. Session orientation is assembled per session from the corpus, the node's own
+read-only and on that node alone: documents do not replicate, a change to one from an
+older peer is dropped, and what a node logged of its own is never sent again. `tracon doc
+export` writes them out as files, and `tracon gc --documents --apply`, which no schedule
+runs, then removes them; the plan of a task that is still open stays, because a session on
+the task reads it. A document the operator had pinned to a channel became one of its
+operator notes. The pages `show_work` stores have tables of their own (`shown_page`,
+`shown_file`), node-local like the rest of a review's evidence. A page a peer's agent
+showed is read from that peer the first time it is opened, checked against its hash and
+kept under the peer's id. Session orientation is assembled per session from the corpus, the node's own
 facts, and the policy's deny reasons, delivered as a read-only file and recorded as
 an event, so the transcript shows what the agent was told.
 

@@ -552,7 +552,7 @@ const DATA = {
     holding('sessions', 'Sessions', 'session', 1284, 38_221_504, null, 'Archiving ends a session and frees its workspace.'),
     holding('events', 'Session logs', 'event', 912_406, 301_884_416, null, 'Kept whole.'),
     holding('evidence', 'Candidates and evidence', 'candidate', 342, 41_009_152, null, 'Kept; a review may already be published.'),
-    holding('documents', 'Shown work and stored documents', 'document', 63, 4_812_800, null, 'Kept, read-only: the pages `show_work` stores, and the documents an older release wrote, which `tracon doc export` writes out as files.'),
+    holding('documents', 'Stored documents', 'document', 63, 4_812_800, null, 'This node only, and read-only: the documents an older release wrote. `tracon doc export` writes them out as files, and `tracon gc --documents --apply` then removes them.'),
     holding('memories', 'Memories', 'memory', 1, 812, { path: '/memories', label: 'Memories, one at a time' }, "Deletes replicate to the channel's nodes and the hub, and leave recall."),
     holding('work', 'Work items', 'work item', 118, 902_144, { path: '/tasks', label: 'Tasks, one item at a time' }, "Deletes replicate to the channel's nodes and the hub. Sessions keep their record."),
     holding('index', 'Search index', 'vector', 24_610, 25_165_824, null, 'Rebuilt from memories. Not replicated.'),

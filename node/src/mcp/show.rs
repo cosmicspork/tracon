@@ -308,7 +308,7 @@ pub async fn call(
             return Err(ONLY_THE_CHANGE.into());
         }
     }
-    let (format, document, files) = match collected {
+    let (format, page, files) = match collected {
         None => (MARKDOWN, None, Vec::new()),
         Some(Collected { files, skipped }) => {
             let listed: Vec<ShownFile> = files
@@ -342,27 +342,10 @@ pub async fn call(
                 }
             };
             let slug = format!("{}-{id}", super::docs::SHOWN);
-            let (doc, changes) = store
-                .write_html_document_change(
-                    manager.node_id(),
-                    &ctx.channel,
-                    &slug,
-                    &slug,
-                    &entry_path,
-                    bundle,
-                    None,
-                    true,
-                    None,
-                    None,
-                )
+            let page = store
+                .insert_shown_page(manager.node_id(), &ctx.channel, &slug, &entry_path, bundle)
                 .map_err(|e| e.to_string())?;
-            for change in changes {
-                manager.bus().publish(crate::stream::Frame::Changes {
-                    channel: ctx.channel.clone(),
-                    changes: vec![change],
-                });
-            }
-            (format, Some((doc, skipped)), listed)
+            (format, Some((page, skipped)), listed)
         }
     };
 
@@ -376,9 +359,9 @@ pub async fn call(
         title: title.to_string(),
         format: format.to_string(),
         markdown: markdown.to_string(),
-        document_id: document.as_ref().map(|(doc, _)| doc.id.clone()),
-        document_slug: document.as_ref().map(|(doc, _)| doc.slug.clone()),
-        document_hash: document.as_ref().map(|(doc, _)| doc.hash.clone()),
+        document_id: page.as_ref().map(|(page, _)| page.id.clone()),
+        document_slug: page.as_ref().map(|(page, _)| page.slug.clone()),
+        document_hash: page.as_ref().map(|(page, _)| page.hash.clone()),
         files,
         created_ms: now_ms(),
         proposal,
@@ -400,7 +383,7 @@ pub async fn call(
             "proposal": proposal,
         }),
     );
-    let skipped = document.map(|(_, skipped)| skipped).unwrap_or_default();
+    let skipped = page.map(|(_, skipped)| skipped).unwrap_or_default();
     let mut out = json!({
         "shown_work_id": id,
         "format": row.format,

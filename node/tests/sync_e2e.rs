@@ -145,9 +145,15 @@ fn node(seed: u8, name: &str, hub: &str, rings: &[(&str, Keyring)]) -> Node {
     }
 }
 
-fn doc(slug: &str, body: &str) -> Value {
-    json!({"channel": "personal", "slug": slug, "kind": "guide", "title": slug, "body": body,
-           "hash": corpus::hash_body(body), "created_ms": now_ms(), "updated_ms": now_ms()})
+fn fact(body: &str) -> Value {
+    json!({"channel": "personal", "scope": "global", "kind": "fact", "body": body,
+           "confidence": 0.9, "state": "active", "created_ms": now_ms(), "updated_ms": now_ms()})
+}
+
+/// A memory's body, unless it is not here or was deleted.
+fn body_of(store: &Store, id: &str) -> Option<String> {
+    let memory = store.memory_get(id).unwrap()?;
+    (memory.deleted == 0).then_some(memory.body)
 }
 
 async fn pair() -> (Hub, Node, Node) {
@@ -198,24 +204,20 @@ async fn records_converge_through_the_hub_and_survive_its_absence() {
     let (mut hub, a, b) = pair().await;
     let (ai, bi) = (a.id.node_id(), b.id.node_id());
 
-    // A document written on A reads on B.
+    // A memory written on A reads on B.
     corpus::write(
         &a.store,
         &a.bus,
         &ai,
         "personal",
-        "document",
+        "memory",
         ChangeOp::Upsert,
         "d1",
-        doc("guide-x", "from a"),
+        fact("from a"),
     )
     .unwrap();
-    wait_for("B to hold A's document", || {
-        b.store
-            .doc_get("personal", "guide-x")
-            .ok()
-            .flatten()
-            .is_some_and(|d| d.body == "from a")
+    wait_for("B to hold A's edit", || {
+        body_of(&b.store, "d1").is_some_and(|b| b == "from a")
     })
     .await;
 
@@ -264,16 +266,16 @@ async fn records_converge_through_the_hub_and_survive_its_absence() {
     })
     .await;
 
-    // Both edit the same document offline; B's edit is the later one.
+    // Both edit the same memory offline; B's edit is the later one.
     corpus::write(
         &a.store,
         &a.bus,
         &ai,
         "personal",
-        "document",
+        "memory",
         ChangeOp::Upsert,
         "d1",
-        doc("guide-x", "a offline"),
+        fact("a offline"),
     )
     .unwrap();
     tokio::time::sleep(Duration::from_millis(5)).await;
@@ -282,10 +284,10 @@ async fn records_converge_through_the_hub_and_survive_its_absence() {
         &b.bus,
         &bi,
         "personal",
-        "document",
+        "memory",
         ChangeOp::Upsert,
         "d1",
-        doc("guide-x", "b offline"),
+        fact("b offline"),
     )
     .unwrap();
 
@@ -306,18 +308,8 @@ async fn records_converge_through_the_hub_and_survive_its_absence() {
     })
     .await;
     wait_for("both to hold B's edit", || {
-        let ab = a
-            .store
-            .doc_get("personal", "guide-x")
-            .ok()
-            .flatten()
-            .map(|d| d.body);
-        let bb = b
-            .store
-            .doc_get("personal", "guide-x")
-            .ok()
-            .flatten()
-            .map(|d| d.body);
+        let ab = body_of(&a.store, "d1");
+        let bb = body_of(&b.store, "d1");
         ab.as_deref() == Some("b offline") && bb.as_deref() == Some("b offline")
     })
     .await;
@@ -343,22 +335,15 @@ async fn records_converge_through_the_hub_and_survive_its_absence() {
         &b.bus,
         &bi,
         "personal",
-        "document",
+        "memory",
         ChangeOp::Delete,
         "d1",
         Value::Null,
     )
     .unwrap();
-    assert!(b.store.doc_get("personal", "guide-x").unwrap().is_none());
+    assert!(body_of(&b.store, "d1").is_none());
     hub.restart().await;
-    wait_for("A to see the delete", || {
-        a.store
-            .doc_get("personal", "guide-x")
-            .ok()
-            .flatten()
-            .is_none()
-    })
-    .await;
+    wait_for("A to see the delete", || body_of(&a.store, "d1").is_none()).await;
     let hits = a
         .store
         .recall("personal", "guide", None, None, None, 5)
@@ -428,10 +413,10 @@ async fn a_late_joiner_backfills_records_from_each_site() {
         &a.bus,
         &ai,
         "personal",
-        "document",
+        "memory",
         ChangeOp::Upsert,
         "d1",
-        doc("guide-a", "from a"),
+        fact("from a"),
     )
     .unwrap();
     corpus::write(
@@ -439,60 +424,27 @@ async fn a_late_joiner_backfills_records_from_each_site() {
         &b.bus,
         &bi,
         "personal",
-        "document",
+        "memory",
         ChangeOp::Upsert,
         "d2",
-        doc("guide-b", "from b"),
+        fact("from b"),
     )
     .unwrap();
-    let (html, html_changes) = a
-        .store
-        .write_html_document_change(
-            &ai,
-            "personal",
-            "ref-bundle",
-            "bundle",
-            "index.html",
-            vec![
-                tracon::corpus::html::HtmlFile {
-                    path: "index.html".into(),
-                    bytes: b"<title>Synced bundle</title><script src=\"app.js\"></script>".to_vec(),
-                },
-                tracon::corpus::html::HtmlFile {
-                    path: "app.js".into(),
-                    bytes: b"document.body.dataset.ready='yes'".to_vec(),
-                },
-            ],
-            None,
-            true,
-            None,
-            None,
+    // Documents replicated once. What A still holds and logged of one stays
+    // on A.
+    support::rows::stored_document(&a.store, "personal", "guide-old", "# Old", false);
+    a.store
+        .conn()
+        .execute(
+            "INSERT INTO change_log (site, site_seq, channel, tbl, op, record_id, hlc_ms, hlc_ctr,
+                                     row_json, applied, created_ms)
+             VALUES (?1, 2, 'personal', 'document', 'upsert', 'doc-guide-old', 1, 0,
+                     '{\"channel\":\"personal\",\"slug\":\"guide-old\"}', 1, 1)",
+            [&ai],
         )
         .unwrap();
-    a.bus.publish(Frame::Changes {
-        channel: "personal".into(),
-        changes: html_changes,
-    });
-    wait_for("B to receive the HTML bundle", || {
-        let Ok(Some(document)) = b.store.doc_get("personal", "ref-bundle") else {
-            return false;
-        };
-        b.store
-            .read_html_bundle(&document)
-            .is_ok_and(|files| files.len() == 2)
-    })
-    .await;
     wait_for("A and B to converge", || {
-        a.store
-            .doc_get("personal", "guide-b")
-            .ok()
-            .flatten()
-            .is_some()
-            && b.store
-                .doc_get("personal", "guide-a")
-                .ok()
-                .flatten()
-                .is_some()
+        body_of(&a.store, "d2").is_some() && body_of(&b.store, "d1").is_some()
     })
     .await;
 
@@ -534,123 +486,18 @@ async fn a_late_joiner_backfills_records_from_each_site() {
         .enqueue_direct(MESH_CHANNEL, &c_id.node_id(), &handoff)
         .unwrap();
 
-    wait_for("C to hold both documents and the HTML bundle", || {
-        c.store
-            .doc_get("personal", "guide-a")
-            .ok()
-            .flatten()
-            .is_some()
-            && c.store
-                .doc_get("personal", "guide-b")
-                .ok()
-                .flatten()
-                .is_some()
-            && c.store
-                .doc_get("personal", "ref-bundle")
-                .ok()
-                .flatten()
-                .is_some_and(|document| c.store.read_html_bundle(&document).is_ok())
+    wait_for("C to hold both memories", || {
+        body_of(&c.store, "d1").is_some() && body_of(&c.store, "d2").is_some()
     })
     .await;
-    let received = c.store.doc_get("personal", "ref-bundle").unwrap().unwrap();
-    assert_eq!(received.hash, html.hash);
-    let files = c.store.read_html_bundle(&received).unwrap();
-    assert_eq!(files.len(), 2);
-    let changes = c
-        .store
-        .changes_of_site_after(&ai, "personal", 0, 1000)
-        .unwrap();
-    let document_ix = changes
-        .iter()
-        .position(|change| change.table == "document" && change.id == html.id)
-        .unwrap();
-    let last_chunk_ix = changes
-        .iter()
-        .rposition(|change| change.table == "document_bundle_chunk")
-        .unwrap();
-    assert!(last_chunk_ix < document_ix);
-}
-
-/// Replacing an HTML document travels as one ordered batch: the peer applies
-/// the new row and then the old generation's tombstones, and is left with no
-/// live bundle rows of the page it replaced.
-#[tokio::test]
-async fn a_peer_receives_a_replaced_html_document_with_the_old_bundles_tombstones() {
-    state::isolate();
-    let (_hub, a, b) = pair().await;
-    let ai = a.id.node_id();
-    let write = |body: &str, over: Option<&str>| {
-        let (row, changes) = a
+    for node in [&b, &c] {
+        assert!(node
             .store
-            .write_html_document_change(
-                &ai,
-                "personal",
-                "shown-flip",
-                "page",
-                "index.html",
-                vec![tracon::corpus::html::HtmlFile {
-                    path: "index.html".into(),
-                    bytes: body.as_bytes().to_vec(),
-                }],
-                over,
-                over.is_none(),
-                Some(true),
-                None,
-            )
-            .unwrap();
-        a.bus.publish(Frame::Changes {
-            channel: "personal".into(),
-            changes,
-        });
-        row
-    };
-    let html = write("<title>Flip</title><p>a page</p>", None);
-    wait_for("B to receive the HTML document", || {
-        b.store
-            .doc_get("personal", "shown-flip")
-            .ok()
-            .flatten()
-            .is_some_and(|d| d.format == "html" && b.store.read_html_bundle(&d).is_ok())
-    })
-    .await;
-
-    let second = write("<title>Flip</title><p>another</p>", Some(&html.hash));
-    let live = |store: &Store| -> i64 {
-        store
-            .conn()
-            .query_row(
-                "SELECT (SELECT COUNT(*) FROM document_bundle_file
-                         WHERE document_hash = ?1 AND deleted = 0) +
-                        (SELECT COUNT(*) FROM document_bundle_chunk
-                         WHERE document_hash = ?1 AND deleted = 0)",
-                [&html.hash],
-                |row| row.get(0),
-            )
+            .doc_get("personal", "guide-old")
             .unwrap()
-    };
-    wait_for("B to take the new page and retire the old bundle", || {
-        b.store
-            .doc_get("personal", "shown-flip")
-            .ok()
-            .flatten()
-            .is_some_and(|d| d.hash == second.hash)
-            && live(&b.store) == 0
-    })
-    .await;
-    let replaced = b.store.doc_get("personal", "shown-flip").unwrap().unwrap();
-    assert_eq!(replaced.id, html.id);
-    assert_eq!(replaced.archived, 1);
-    assert_eq!(replaced.body, "<title>Flip</title><p>another</p>");
-    let tombstones: i64 = b
-        .store
-        .conn()
-        .query_row(
-            "SELECT COUNT(*) FROM document_bundle_file WHERE document_hash = ?1 AND deleted = 1",
-            [&html.hash],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(tombstones, 1);
+            .is_none());
+    }
+    assert!(a.store.doc_get("personal", "guide-old").unwrap().is_some());
 }
 
 /// A hand-driven node: no loops, so the test says exactly when a frame is sent
@@ -753,10 +600,10 @@ async fn a_restart_mid_sync_neither_duplicates_nor_loses_applied_batches() {
             &a.bus,
             &ai,
             "personal",
-            "document",
+            "memory",
             ChangeOp::Upsert,
             &format!("d{i}"),
-            doc(&format!("guide-d{i}"), body),
+            fact(body),
         )
         .unwrap();
         a.client.on_frame(&Frame::Changes {
@@ -782,10 +629,10 @@ async fn a_restart_mid_sync_neither_duplicates_nor_loses_applied_batches() {
         &b.bus,
         &bi,
         "personal",
-        "document",
+        "memory",
         ChangeOp::Upsert,
         "d4",
-        doc("guide-d4", "from b"),
+        fact("from b"),
     )
     .unwrap();
     b.client.on_frame(&Frame::Changes {
@@ -815,12 +662,8 @@ async fn a_restart_mid_sync_neither_duplicates_nor_loses_applied_batches() {
         .unwrap();
     assert_eq!(log.len(), 3, "applied once, not twice");
     for (i, body) in written.iter().enumerate() {
-        let d = b
-            .store
-            .doc_get("personal", &format!("guide-d{i}"))
-            .unwrap()
-            .unwrap();
-        assert_eq!(&d.body, body);
+        let d = body_of(&b.store, &format!("d{i}")).unwrap();
+        assert_eq!(&d, body);
     }
     assert_eq!(
         b.store.change_log_max(&ai, "personal").unwrap(),
@@ -832,16 +675,16 @@ async fn a_restart_mid_sync_neither_duplicates_nor_loses_applied_batches() {
     // clock carry on from where the crash left them.
     assert_eq!(b.client.drain_once().await.unwrap(), 1);
     assert_eq!(a.client.pull_once().await.unwrap(), 1);
-    assert!(a.store.doc_get("personal", "guide-d4").unwrap().is_some());
+    assert!(body_of(&a.store, "d4").is_some());
     let next = corpus::write(
         &b.store,
         &b.bus,
         &bi,
         "personal",
-        "document",
+        "memory",
         ChangeOp::Upsert,
         "d5",
-        doc("guide-d5", "after the restart"),
+        fact("after the restart"),
     )
     .unwrap();
     assert_eq!(next.site_seq, 2);
@@ -931,20 +774,13 @@ async fn a_hub_outage_preserves_local_work_and_widens_no_authority() {
         &a.bus,
         &ai,
         "personal",
-        "document",
+        "memory",
         ChangeOp::Upsert,
         "d1",
-        doc("guide-offline", "written with no hub"),
+        fact("written with no hub"),
     )
     .unwrap();
-    assert_eq!(
-        a.store
-            .doc_get("personal", "guide-offline")
-            .unwrap()
-            .unwrap()
-            .body,
-        "written with no hub"
-    );
+    assert_eq!(body_of(&a.store, "d1").unwrap(), "written with no hub");
     wait_for("the change to wait in A's outbox", || {
         a.client.snapshot().queued >= 1
     })
@@ -964,11 +800,7 @@ async fn a_hub_outage_preserves_local_work_and_widens_no_authority() {
     // The hub returns: the queued work flushes and the decisions are unmoved.
     hub.restart().await;
     wait_for("B to hold what A wrote offline", || {
-        b.store
-            .doc_get("personal", "guide-offline")
-            .ok()
-            .flatten()
-            .is_some()
+        body_of(&b.store, "d1").is_some()
     })
     .await;
     wait_for("A to see B again", || a.client.peer_reachable(&bi)).await;

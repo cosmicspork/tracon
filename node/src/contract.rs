@@ -130,6 +130,8 @@ pub const KINDS: &[(&str, &[&str])] = &[
             "publication",
             "follow_up",
             "shown_work",
+            "shown_page",
+            "shown_file",
             "qa_deployment",
             "qa_browser_run",
             "qa_asset",

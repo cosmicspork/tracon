@@ -1,7 +1,7 @@
 //! Work an agent shows the operator (`show_work`).
 //!
-//! The row is the agent's account — its Markdown, and the HTML bundle document
-//! holding its page or files — beside the two things the node knows itself: the
+//! The row is the agent's account — its Markdown, and the bundle holding its
+//! page or files (`store::shown_pages`) — beside the two things the node knows itself: the
 //! commit the work was shown at, and the hash of the bundle it stored. Staleness
 //! is computed on read against the review it is shown in, never stored: it is a
 //! fact about the present, not part of what was shown.
@@ -38,6 +38,8 @@ pub struct ShownWorkRow {
     /// what it loads) or `files` (plain files, under a listing the node wrote).
     pub format: String,
     pub markdown: String,
+    /// The stored page's id, slug and hash (`store::shown_pages`), named when
+    /// a page was a document.
     pub document_id: Option<String>,
     pub document_slug: Option<String>,
     pub document_hash: Option<String>,
@@ -199,10 +201,9 @@ impl Store {
 
     fn shown_work_view(&self, row: ShownWorkRow, head: Option<&str>) -> Result<ShownWorkView> {
         let bundle_changed = match (&row.document_id, &row.document_hash) {
-            (Some(id), Some(hash)) => match self.doc_by_id(id)? {
-                Some(doc) => doc.deleted != 0 || &doc.hash != hash,
-                None => true,
-            },
+            (Some(id), Some(hash)) => self
+                .shown_page_by_id(id)?
+                .is_none_or(|page| &page.hash != hash),
             _ => false,
         };
         let stale_reason = if bundle_changed {

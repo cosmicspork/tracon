@@ -2359,6 +2359,31 @@ const MIGRATIONS: &[&str] = &[
     // 127: the documents pinned to a channel, as operator notes
     // (`pinned_notes::copy_pinned_documents`).
     "",
+    // 128: the pages `show_work` stores, out of the document tables
+    // (`shown_pages::move_shown_documents`). `node_id` is the node whose agent
+    // showed the page: a peer's is kept here once it has been opened.
+    r#"
+    CREATE TABLE IF NOT EXISTS shown_page (
+        id         TEXT PRIMARY KEY,
+        node_id    TEXT NOT NULL,
+        channel    TEXT NOT NULL,
+        slug       TEXT NOT NULL,
+        title      TEXT NOT NULL,
+        hash       TEXT NOT NULL,
+        entry_path TEXT NOT NULL,
+        created_ms INTEGER NOT NULL,
+        UNIQUE (node_id, channel, slug)
+    );
+    CREATE TABLE IF NOT EXISTS shown_file (
+        page_id      TEXT NOT NULL REFERENCES shown_page(id) ON DELETE CASCADE,
+        path         TEXT NOT NULL,
+        media_type   TEXT NOT NULL,
+        size_bytes   INTEGER NOT NULL,
+        content_hash TEXT NOT NULL,
+        bytes        BLOB NOT NULL,
+        PRIMARY KEY (page_id, path)
+    );
+    "#,
 ];
 
 /// Migrations that SQL alone cannot express, run right after the numbered
@@ -2369,6 +2394,7 @@ const CODE_MIGRATIONS: &[(usize, CodeMigration)] = &[
     (51, relax_session_columns),
     (123, super::session_plan::copy_plan_documents),
     (127, super::pinned_notes::copy_pinned_documents),
+    (128, super::shown_pages::move_shown_documents),
 ];
 
 /// The columns a session-less caller leaves empty, as each was declared.

@@ -104,14 +104,16 @@ A `changes` payload carries record-level changes from one site:
 `{ table, op: upsert|delete, id, site, site_seq, hlc_ms, hlc_ctr, row }`. `site` must
 equal the sender; `(site, site_seq)` makes a change idempotent; `(hlc_ms, hlc_ctr, site)`
 is the last-writer-wins key; `row` is the whole record for an upsert and null for a
-delete. Version 2 added these three kinds. The replicated tables are `document`,
-`memory`, `promotion`, and (sync schema step 2, no contract change) `work_item`, whose
+delete. Version 2 added these three kinds. The replicated tables are
+`memory`, `promotion`, `entity_name`, and (sync schema step 2, no contract change) `work_item`, whose
 id is `hex(sha256("tracon/work-item" ‖ 0x1f ‖ channel ‖ 0x1f ‖ project ‖ 0x1f ‖ site ‖
 0x1f ‖ created_ms ‖ 0x1f ‖ title))` — pinned in `sync/src/work.rs`. Sync schema step 5
 added a nullable `brief_slug` to that row and step 9 dropped it, both with no contract
 change: a peer leaves out a field it does not have, an omitted field keeps whatever the
 receiving replica holds rather than clearing it, and a field the receiver has no column
-for is ignored.
+for is ignored. `document` and its bundle tables replicated until 0.83, and left with no
+contract change either: a receiver drops a change to a table it does not replicate and
+applies the rest.
 Commands are discriminated on `op`: `create`, `prompt`, `answer`, `kill`, `verdict`,
 and (version 3) `provider_connect`, `provider_code`, `provider_disconnect` — a peer's
 providers driven from another node's interface, executed by the owner exactly as a

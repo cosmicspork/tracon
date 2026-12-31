@@ -206,7 +206,7 @@ async fn retain_then_recall_round_trips_and_a_lesson_waits_for_the_batch() {
 /// each of which a format that normalised anything would change.
 #[tokio::test]
 async fn stored_documents_are_read_only_and_export_as_the_files_they_were() {
-    use tracon::corpus::{export, html::HtmlFile};
+    use tracon::corpus::export;
     state::isolate();
     let h = harness().await;
     let markdown = [
@@ -228,37 +228,17 @@ async fn stored_documents_are_read_only_and_export_as_the_files_they_were() {
         support::rows::stored_document(&h.store, "personal", slug, body, archived);
     }
     let page = |slug: &str, files: &[(&str, &str)], archived| {
-        let files = files
-            .iter()
-            .map(|(path, bytes)| HtmlFile {
-                path: path.to_string(),
-                bytes: bytes.as_bytes().to_vec(),
-            })
-            .collect();
-        h.store
-            .write_html_document_change(
-                "n1",
-                "personal",
-                slug,
-                slug,
-                "index.html",
-                files,
-                None,
-                true,
-                archived,
-                None,
-            )
-            .unwrap();
+        support::rows::stored_html_document(&h.store, "personal", slug, files, archived);
     };
     let whole = "<title>Whole</title><p>one page</p>";
     let split = "<title>Split</title><link rel=stylesheet href=a.css>";
-    page("ref-whole", &[("index.html", whole)], Some(true));
+    page("ref-whole", &[("index.html", whole)], true);
     page(
         "ref-split",
         &[("index.html", split), ("a.css", "p {}")],
-        None,
+        false,
     );
-    page("shown-1", &[("index.html", "<title>Shown</title>")], None);
+    page("shown-1", &[("index.html", "<title>Shown</title>")], false);
 
     let get = |path: String| {
         let app = h.operator.clone();

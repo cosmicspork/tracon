@@ -139,17 +139,44 @@ pub fn stored_document(
 ) -> String {
     let hash = tracon::corpus::hash_body(body);
     store
-        .write_change(
-            "n1",
-            channel,
-            "document",
-            tracon_sync::ChangeOp::Upsert,
-            &format!("doc-{slug}"),
-            serde_json::json!({
-                "channel": channel, "slug": slug, "kind": "other", "title": slug, "body": body,
-                "hash": hash, "archived": i64::from(archived), "created_ms": 1, "updated_ms": 1,
-            }),
+        .conn()
+        .execute(
+            "INSERT INTO document (id, channel, slug, title, body, hash, archived, site, site_seq,
+                                   hlc_ms, created_ms, updated_ms)
+             VALUES ('doc-' || ?2, ?1, ?2, ?2, ?3, ?4, ?5, 'n1', 1, 1, 1, 1)
+             ON CONFLICT (id) DO UPDATE SET body = excluded.body, hash = excluded.hash,
+                                            archived = excluded.archived",
+            rusqlite::params![channel, slug, body, hash, archived],
         )
         .unwrap();
     hash
+}
+
+/// An HTML document as an older release stored it: `files` by path, the
+/// first its entry page.
+pub fn stored_html_document(
+    store: &tracon::store::Store,
+    channel: &str,
+    slug: &str,
+    files: &[(&str, &str)],
+    archived: bool,
+) {
+    let conn = store.conn();
+    let (entry, body) = files[0];
+    conn.execute(
+        "INSERT INTO document (id, channel, slug, title, body, hash, format, entry_path, archived,
+                               site, site_seq, hlc_ms, created_ms, updated_ms)
+         VALUES ('doc-' || ?2, ?1, ?2, ?2, ?3, 'h', 'html', ?4, ?5, 'n1', 1, 1, 1, 1)",
+        rusqlite::params![channel, slug, body, entry, archived],
+    )
+    .unwrap();
+    for (path, bytes) in files {
+        conn.execute(
+            "INSERT INTO document_bundle_file (id, channel, document_id, document_hash, path,
+                                               size_bytes, site, site_seq, hlc_ms)
+             VALUES ('file-' || ?2 || ?3, ?1, 'doc-' || ?2, 'h', ?3, ?4, 'n1', 1, 1)",
+            rusqlite::params![channel, slug, path, bytes.len() as i64],
+        )
+        .unwrap();
+    }
 }

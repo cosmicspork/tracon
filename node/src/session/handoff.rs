@@ -1040,25 +1040,27 @@ mod tests {
     fn the_brief_has_the_plan_an_older_release_kept_as_a_document() {
         let (store, mut old) = two_hops();
         old.work_item_id = Some("it-1".into());
-        for (table, id, row) in [
-            (
+        store
+            .write_change(
+                "n1",
+                &old.channel,
                 "work_item",
+                ChangeOp::Upsert,
                 "it-1",
                 json!({ "channel": old.channel, "title": "Invoices", "state": "open",
                         "phase_plan_slug": "plan-it-1", "created_ms": 1, "updated_ms": 1 }),
-            ),
-            (
-                "document",
-                "d1",
-                json!({ "channel": old.channel, "slug": "plan-it-1", "kind": "plan",
-                        "title": "Plan", "body": "Round once, at the end.", "hash": "h",
-                        "created_ms": 1, "updated_ms": 1 }),
-            ),
-        ] {
-            store
-                .write_change("n1", &old.channel, table, ChangeOp::Upsert, id, row)
-                .unwrap();
-        }
+            )
+            .unwrap();
+        store
+            .conn()
+            .execute(
+                "INSERT INTO document (id, channel, slug, kind, title, body, hash, site, site_seq,
+                                       hlc_ms, created_ms, updated_ms)
+                 VALUES ('d1', ?1, 'plan-it-1', 'plan', 'Plan', 'Round once, at the end.', 'h',
+                         'n1', 1, 1, 1, 1)",
+                [&old.channel],
+            )
+            .unwrap();
         let brief = brief(&store, &old);
         assert!(brief.contains("## The plan of its work item"), "{brief}");
         assert!(brief.contains("Round once, at the end."), "{brief}");
