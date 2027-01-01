@@ -12,7 +12,7 @@
 //! merge request, and reporting a failure that already succeeded are all the
 //! same bug — believing a local record over the forge.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -368,7 +368,8 @@ pub struct Intent {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BaseProtection {
     /// Each rule found, e.g. `requires a pull request`, `required checks
-    /// title, spa`, `push restricted`. Empty: nothing protects it.
+    /// title, spa`, `push restricted`, noted when this credential bypasses
+    /// it. Empty: nothing protects it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub found: Vec<String>,
     /// Why the forge will refuse a direct push, when a rule says it will.
@@ -1473,9 +1474,10 @@ pub async fn open_change_for_branch(
 
 /// What protects `target.base` on the forge, for a review that pushes
 /// straight to it. On GitHub, the rulesets that apply to the branch (readable
-/// with read access) and its classic protection where this credential can
-/// read it; on GitLab, the protected branch. A lookup that fails says why, as
-/// `protection unknown`; it never refuses anything.
+/// with read access), whether this credential bypasses each, and its classic
+/// protection where this credential can read it; on GitLab, the protected
+/// branch. A lookup that fails says why, as `protection unknown`; it never
+/// refuses anything.
 pub async fn base_protection(
     provider: Provider,
     cfg: &Config,
@@ -1501,7 +1503,21 @@ pub async fn base_protection(
                 }
                 Err(error) => Err(error.to_string()),
             };
-            github_protection(base, &rules, classic)
+            let lookups = ruleset_ids(&rules).into_iter().map(|id| async move {
+                // The repository's endpoint answers for an organization's
+                // ruleset too, and is the one that names the caller's bypass.
+                let path = format!("repos/{}/rulesets/{id}", target.project);
+                let bypassed = forge_api(provider, cfg, dir, env, "GET", &path, &[])
+                    .await
+                    .map_err(|error| error.to_string())
+                    .and_then(|ruleset| ruleset_bypassed(&ruleset));
+                (id, bypassed)
+            });
+            let bypasses = futures_util::future::join_all(lookups)
+                .await
+                .into_iter()
+                .collect();
+            github_protection(base, &rules, &bypasses, classic)
         }
         Provider::Gitlab => {
             let path = format!(
@@ -1520,93 +1536,180 @@ pub async fn base_protection(
     }
 }
 
+/// The rulesets behind those of `rules` that bear on a push, each once.
+fn ruleset_ids(rules: &Value) -> BTreeSet<u64> {
+    rules
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|rule| PushRules::default().add(rule))
+        .filter_map(|rule| rule["ruleset_id"].as_u64())
+        .collect()
+}
+
+/// Whether GitHub lets this credential push past a ruleset (`GET
+/// …/rulesets/{id}`), or why that is not known. A bypass for pull requests
+/// only does not cover a direct push.
+fn ruleset_bypassed(ruleset: &Value) -> Result<bool, String> {
+    match ruleset["current_user_can_bypass"].as_str() {
+        Some(bypass) => Ok(matches!(bypass, "always" | "exempt")),
+        None => Err("the forge did not say".to_string()),
+    }
+}
+
+/// The rules on a GitHub branch that bear on a push, merged by kind.
+#[derive(Default)]
+struct PushRules {
+    requires_change: bool,
+    merge_queue: bool,
+    restricted: bool,
+    signed: bool,
+    checks: BTreeSet<String>,
+}
+
+impl PushRules {
+    /// Take in one of a ruleset's rules; false when it says nothing of a push.
+    fn add(&mut self, rule: &Value) -> bool {
+        match rule["type"].as_str().unwrap_or_default() {
+            "pull_request" => self.requires_change = true,
+            "merge_queue" => self.merge_queue = true,
+            "update" => self.restricted = true,
+            "required_signatures" => self.signed = true,
+            "required_status_checks" => self
+                .add_checks(&rule["parameters"]["required_status_checks"], |check| {
+                    &check["context"]
+                }),
+            _ => return false,
+        }
+        true
+    }
+
+    fn add_classic(&mut self, classic: &Value) {
+        self.requires_change |= classic["required_pull_request_reviews"].is_object();
+        self.restricted |= classic["restrictions"].is_object();
+        self.signed |= classic["required_signatures"]["enabled"] == true;
+        let required = &classic["required_status_checks"];
+        self.add_checks(&required["contexts"], |check| check);
+        self.add_checks(&required["checks"], |check| &check["context"]);
+    }
+
+    fn add_checks(&mut self, checks: &Value, name: fn(&Value) -> &Value) {
+        self.checks.extend(
+            checks
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|check| name(check).as_str().map(str::to_string)),
+        );
+    }
+
+    /// Each kind of rule here, in the words the review page shows.
+    fn said(&self) -> Vec<String> {
+        let mut said = Vec::new();
+        if self.requires_change {
+            said.push("requires a pull request".to_string());
+        }
+        if self.merge_queue {
+            said.push("requires a merge queue".to_string());
+        }
+        if !self.checks.is_empty() {
+            let checks: Vec<&str> = self.checks.iter().map(String::as_str).collect();
+            said.push(format!("required checks {}", checks.join(", ")));
+        }
+        if self.signed {
+            said.push("requires signed commits".to_string());
+        }
+        if self.restricted {
+            said.push("push restricted".to_string());
+        }
+        said
+    }
+
+    /// Why these rules refuse a direct push to `base`, when one does.
+    fn rejects(&self, base: &str) -> Option<String> {
+        let why = if self.requires_change {
+            format!("{base} requires a pull request")
+        } else if self.merge_queue {
+            format!("{base} only takes changes through its merge queue")
+        } else if self.restricted {
+            format!("{base} restricts who may push to it")
+        } else {
+            return None;
+        };
+        Some(rejection(&why))
+    }
+}
+
 /// What GitHub's rules for `base` (`GET …/rules/branches/{base}`) and its
 /// classic protection (`None` when the branch has none, an error when this
-/// credential cannot read it) say about a direct push.
+/// credential cannot read it) say about a direct push. `bypasses` says of
+/// each ruleset whether this credential bypasses it, or why that is unknown:
+/// a bypassed rule is listed and rejects nothing.
 pub fn github_protection(
     base: &str,
     rules: &Value,
+    bypasses: &BTreeMap<u64, Result<bool, String>>,
     classic: Result<Option<Value>, String>,
 ) -> BaseProtection {
-    let mut requires_change = false;
-    let mut merge_queue = false;
-    let mut restricted = false;
-    let mut signed = false;
-    let mut checks: Vec<String> = Vec::new();
-    let mut found = Vec::new();
+    let mut enforced = PushRules::default();
+    let mut bypassed = PushRules::default();
+    let mut unread = PushRules::default();
+    let mut unread_why = BTreeSet::new();
     for rule in rules.as_array().into_iter().flatten() {
-        match rule["type"].as_str().unwrap_or_default() {
-            "pull_request" => requires_change = true,
-            "merge_queue" => merge_queue = true,
-            "update" => restricted = true,
-            "required_signatures" => signed = true,
-            "required_status_checks" => checks.extend(
-                rule["parameters"]["required_status_checks"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|check| check["context"].as_str().map(str::to_string)),
-            ),
-            _ => {}
+        let bypass = rule["ruleset_id"].as_u64().and_then(|id| bypasses.get(&id));
+        match bypass {
+            Some(Ok(false)) => {
+                enforced.add(rule);
+            }
+            Some(Ok(true)) => {
+                bypassed.add(rule);
+            }
+            Some(Err(why)) => {
+                if unread.add(rule) {
+                    unread_why.insert(why.as_str());
+                }
+            }
+            None => {
+                if unread.add(rule) {
+                    unread_why.insert("the rule names no ruleset");
+                }
+            }
         }
     }
+    let mut unreadable = None;
     match classic {
-        Ok(Some(classic)) => {
-            requires_change |= classic["required_pull_request_reviews"].is_object();
-            restricted |= classic["restrictions"].is_object();
-            signed |= classic["required_signatures"]["enabled"] == true;
-            let required = &classic["required_status_checks"];
-            checks.extend(
-                required["contexts"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|check| check.as_str().map(str::to_string)),
-            );
-            checks.extend(
-                required["checks"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|check| check["context"].as_str().map(str::to_string)),
-            );
-        }
+        Ok(Some(classic)) => enforced.add_classic(&classic),
         Ok(None) => {}
-        Err(error) => found.push(format!(
-            "classic branch protection not readable with this credential ({error})"
-        )),
+        Err(error) => {
+            unreadable = Some(format!(
+                "classic branch protection not readable with this credential ({error})"
+            ))
+        }
     }
-    checks.sort();
-    checks.dedup();
-    let mut said = Vec::new();
-    if requires_change {
-        said.push("requires a pull request".to_string());
-    }
-    if merge_queue {
-        said.push("requires a merge queue".to_string());
-    }
-    if !checks.is_empty() {
-        said.push(format!("required checks {}", checks.join(", ")));
-    }
-    if signed {
-        said.push("requires signed commits".to_string());
-    }
-    if restricted {
-        said.push("push restricted".to_string());
-    }
-    said.extend(found);
-    let rejects = if requires_change {
-        Some(format!("{base} requires a pull request"))
-    } else if merge_queue {
-        Some(format!("{base} only takes changes through its merge queue"))
-    } else if restricted {
-        Some(format!("{base} restricts who may push to it"))
-    } else {
-        None
-    };
+    let unread_why = Vec::from_iter(unread_why).join("; ");
+    let mut found = enforced.said();
+    found.extend(
+        unread
+            .said()
+            .into_iter()
+            .map(|rule| format!("{rule} (bypass state unknown: {unread_why})")),
+    );
+    found.extend(
+        bypassed
+            .said()
+            .into_iter()
+            .map(|rule| format!("{rule} (bypassed by this credential)")),
+    );
+    found.extend(unreadable);
+    let rejects = enforced.rejects(base).or_else(|| {
+        let rejects = unread.rejects(base)?;
+        Some(format!(
+            "{rejects} Whether this credential can bypass that rule is unknown."
+        ))
+    });
     BaseProtection {
-        found: said,
-        rejects: rejects.map(|why| rejection(&why)),
+        found,
+        rejects,
         unknown: None,
     }
 }
@@ -2624,14 +2727,15 @@ mod tests {
 
     #[test]
     fn github_rules_that_require_a_change_say_the_push_will_be_rejected() {
+        let enforced = BTreeMap::from([(1, Ok(false))]);
         let rules = serde_json::json!([
-            { "type": "pull_request", "parameters": {} },
-            { "type": "required_status_checks", "parameters": { "required_status_checks": [
+            { "type": "pull_request", "ruleset_id": 1, "parameters": {} },
+            { "type": "required_status_checks", "ruleset_id": 1, "parameters": { "required_status_checks": [
                 { "context": "title" }, { "context": "spa" }
             ] } },
             { "type": "deletion" },
         ]);
-        let found = github_protection("main", &rules, Ok(None));
+        let found = github_protection("main", &rules, &enforced, Ok(None));
         assert_eq!(
             found.found,
             ["requires a pull request", "required checks spa, title"]
@@ -2646,15 +2750,15 @@ mod tests {
         assert_eq!(found.unknown, None);
 
         // Checks alone name what runs; classic restrictions reject.
-        let checks = serde_json::json!([{ "type": "required_status_checks", "parameters": {
+        let checks = serde_json::json!([{ "type": "required_status_checks", "ruleset_id": 1, "parameters": {
             "required_status_checks": [{ "context": "title" }] } }]);
-        let found = github_protection("main", &checks, Ok(None));
+        let found = github_protection("main", &checks, &enforced, Ok(None));
         assert_eq!(found.rejects, None);
         let classic = serde_json::json!({
             "required_status_checks": { "contexts": ["title", "ci"] },
             "restrictions": { "users": [] },
         });
-        let found = github_protection("main", &checks, Ok(Some(classic)));
+        let found = github_protection("main", &checks, &enforced, Ok(Some(classic)));
         assert_eq!(
             found.found,
             ["required checks ci, title", "push restricted"]
@@ -2665,12 +2769,110 @@ mod tests {
             .starts_with("main restricts who may push"));
 
         // Classic protection this credential cannot read is said, not guessed.
-        let found = github_protection("main", &serde_json::json!([]), Err("HTTP 403".into()));
+        let found = github_protection(
+            "main",
+            &serde_json::json!([]),
+            &enforced,
+            Err("HTTP 403".into()),
+        );
         assert_eq!(found.rejects, None);
         assert!(found.found[0].contains("not readable"), "{:?}", found.found);
-        assert!(github_protection("main", &serde_json::json!([]), Ok(None))
-            .found
-            .is_empty());
+        assert!(
+            github_protection("main", &serde_json::json!([]), &enforced, Ok(None))
+                .found
+                .is_empty()
+        );
+    }
+
+    /// A ruleset this credential bypasses refuses nothing, and its rules are
+    /// still listed; each ruleset is judged on its own (#1711).
+    #[test]
+    fn a_ruleset_this_credential_bypasses_rejects_nothing() {
+        let rules = serde_json::json!([
+            { "type": "pull_request", "ruleset_id": 1 },
+            { "type": "required_status_checks", "ruleset_id": 1, "parameters": {
+                "required_status_checks": [{ "context": "title" }] } },
+            { "type": "pull_request", "ruleset_id": 2 },
+            { "type": "update", "ruleset_id": 2 },
+        ]);
+        let both = BTreeMap::from([(1, Ok(true)), (2, Ok(true))]);
+        let found = github_protection("main", &rules, &both, Ok(None));
+        assert_eq!(found.rejects, None);
+        assert_eq!(
+            found.found,
+            [
+                "requires a pull request (bypassed by this credential)",
+                "required checks title (bypassed by this credential)",
+                "push restricted (bypassed by this credential)",
+            ]
+        );
+
+        let mixed = BTreeMap::from([(1, Ok(true)), (2, Ok(false))]);
+        let found = github_protection("main", &rules, &mixed, Ok(None));
+        assert_eq!(
+            found.rejects,
+            Some(rejection("main requires a pull request"))
+        );
+        assert_eq!(
+            found.found,
+            [
+                "requires a pull request",
+                "push restricted",
+                "requires a pull request (bypassed by this credential)",
+                "required checks title (bypassed by this credential)",
+            ]
+        );
+
+        // Bypassing a ruleset is no way past classic protection.
+        let classic = serde_json::json!({ "required_pull_request_reviews": {} });
+        let found = github_protection("main", &rules, &both, Ok(Some(classic)));
+        assert_eq!(
+            found.rejects,
+            Some(rejection("main requires a pull request"))
+        );
+    }
+
+    #[test]
+    fn a_ruleset_whose_bypass_cannot_be_read_keeps_the_warning_and_says_so() {
+        let rules = serde_json::json!([{ "type": "pull_request", "ruleset_id": 1 },
+            { "type": "update", "ruleset_id": 2 }]);
+        let unread = BTreeMap::from([(1, Err("HTTP 403".to_string())), (2, Ok(true))]);
+        let found = github_protection("main", &rules, &unread, Ok(None));
+        let rejects = found.rejects.unwrap();
+        assert!(
+            rejects.starts_with(&rejection("main requires a pull request"))
+                && rejects.ends_with("Whether this credential can bypass that rule is unknown."),
+            "{rejects}"
+        );
+        assert_eq!(
+            found.found,
+            [
+                "requires a pull request (bypass state unknown: HTTP 403)",
+                "push restricted (bypassed by this credential)",
+            ]
+        );
+
+        // A rule that is known to refuse the push leaves nothing in doubt.
+        let known = BTreeMap::from([(1, Err("HTTP 403".to_string())), (2, Ok(false))]);
+        let found = github_protection("main", &rules, &known, Ok(None));
+        assert_eq!(
+            found.rejects,
+            Some(rejection("main restricts who may push to it"))
+        );
+    }
+
+    #[test]
+    fn only_a_standing_bypass_lets_a_direct_push_through() {
+        for (said, bypasses) in [
+            ("always", true),
+            ("exempt", true),
+            ("pull_requests_only", false),
+            ("never", false),
+        ] {
+            let ruleset = serde_json::json!({ "current_user_can_bypass": said });
+            assert_eq!(ruleset_bypassed(&ruleset), Ok(bypasses), "{said}");
+        }
+        assert!(ruleset_bypassed(&serde_json::json!({ "id": 1 })).is_err());
     }
 
     #[test]
