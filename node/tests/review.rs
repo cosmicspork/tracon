@@ -10149,8 +10149,8 @@ fn target_of(f: &Fixture, id: &str) -> tracon::review::publish::Target {
 }
 
 /// A `gh` whose REST calls answer what protects `main`: `rules.json` for its
-/// rulesets and `classic.json` for its classic protection, or GitHub's 404
-/// when the test wrote none.
+/// rules and `classic.json` for its classic protection, or GitHub's 404 when
+/// the test wrote none. Ruleset N answers `ruleset-N.json`, or a 403.
 fn gh_protecting(f: &Fixture, rules: Value, classic: Option<Value>) {
     std::fs::write(f.dir.join("rules.json"), rules.to_string()).unwrap();
     if let Some(classic) = classic {
@@ -10166,6 +10166,9 @@ fn gh_protecting(f: &Fixture, rules: Value, classic: Option<Value>) {
          'api GET repos/owner/name/branches/main/protection')\n\
          if [ -f \"$d/classic.json\" ]; then cat \"$d/classic.json\";\n\
          else echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1; fi ;;\n\
+         'api GET repos/owner/name/rulesets/'*)\n\
+         cat \"$d/ruleset-${4##*/}.json\" 2>/dev/null ||\n\
+         { echo 'gh: Forbidden (HTTP 403)' >&2; exit 1; } ;;\n\
          *) echo https://github.test/pull/1 ;;\n\
          esac\n",
     )
@@ -10355,11 +10358,19 @@ async fn a_direct_push_is_warned_of_unless_warn_direct_is_off() {
 async fn the_bases_protection_is_shown_before_approval() {
     state::isolate();
     let f = fixture(test_name!(), WITH_GH).await;
+    let ruleset = |n: u64, bypass: &str| {
+        std::fs::write(
+            f.dir.join(format!("ruleset-{n}.json")),
+            json!({ "id": n, "current_user_can_bypass": bypass }).to_string(),
+        )
+        .unwrap();
+    };
+    ruleset(1, "never");
     gh_protecting(
         &f,
         json!([
-            { "type": "pull_request", "parameters": {} },
-            { "type": "required_status_checks", "parameters": { "required_status_checks": [
+            { "type": "pull_request", "ruleset_id": 1, "parameters": {} },
+            { "type": "required_status_checks", "ruleset_id": 1, "parameters": { "required_status_checks": [
                 { "context": "title" }, { "context": "spa" }
             ] } },
         ]),
@@ -10385,6 +10396,42 @@ async fn the_bases_protection_is_shown_before_approval() {
         .await;
     assert_eq!(status, StatusCode::OK, "{forge}");
     assert_eq!(forge["protection"]["rejects"], rejects, "{forge}");
+
+    // A credential that bypasses the ruleset is not told of a rejection, and
+    // the ruleset is asked about once for its two rules (#1711).
+    ruleset(1, "always");
+    f.forget_logs();
+    let (_, forge) = f
+        .call("GET", &format!("/api/reviews/{id}/forge"), None)
+        .await;
+    assert!(forge["protection"]["rejects"].is_null(), "{forge}");
+    assert_eq!(
+        forge["protection"]["found"][0], "requires a pull request (bypassed by this credential)",
+        "{forge}"
+    );
+    assert_eq!(
+        f.gh_log().matches("rulesets/1").count(),
+        1,
+        "{}",
+        f.gh_log()
+    );
+
+    // One whose bypass cannot be read keeps the warning, and says so.
+    std::fs::remove_file(f.dir.join("ruleset-1.json")).unwrap();
+    let (_, forge) = f
+        .call("GET", &format!("/api/reviews/{id}/forge"), None)
+        .await;
+    let said = forge["protection"]["rejects"].as_str().unwrap_or_default();
+    assert!(
+        said.starts_with(rejects) && said.contains("unknown"),
+        "{forge}"
+    );
+    assert!(
+        forge["protection"]["found"][0]
+            .as_str()
+            .is_some_and(|rule| rule.contains("HTTP 403")),
+        "{forge}"
+    );
 
     // The stub `gh` answers anything else with a URL, not JSON.
     let unknown = fixture(&format!("{}-unknown", test_name!()), WITH_GH).await;

@@ -1206,7 +1206,9 @@ warning that names the commit it fast-forwards from. The node also asks the forg
 what protects the base, at submit and when the review opens (GitHub's rulesets and,
 where the credential can read it, classic protection; GitLab's protected branch), and
 shows what it found: a base that requires a pull request is named as a push that will
-be rejected, and a lookup that fails reads *protection unknown* with its reason. The
+be rejected, and a lookup that fails reads *protection unknown* with its reason. Rules
+of a GitHub ruleset the channel's credential bypasses are listed as bypassed and
+predict no rejection; a bypass for pull requests only does not cover a push. The
 forge is the authority: submit is not refused on it, and a push the forge rejects is
 a publication error carrying the forge's message, never retried or worked around.
 

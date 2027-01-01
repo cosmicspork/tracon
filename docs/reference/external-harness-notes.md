@@ -234,7 +234,8 @@ warn_direct`, on by default, overridable per repository and per channel), and th
 card shows what protects the base on the forge: GitHub's rulesets for the
 branch, its classic protection where the credential can read it, or GitLab's
 protected branch. A base that requires a pull request is named as a push that
-will be rejected; submit still goes through, since the forge decides, and a
+will be rejected, unless the channel's credential bypasses every ruleset that
+says so; submit still goes through, since the forge decides, and a
 rejected push is a publication error with the forge's message.
 
 **A pull request can come from a fork.** One `project` was both the push
