@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.83.0](https://github.com/cosmicspork/tracon/compare/v0.82.0...v0.83.0) (2027-01-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* **work:** Tasks leave the node for Workboard; the work_* tools, work/* and events/subscribe plugin methods, [work] keys and tracon work commands (except export) are gone ([#1712](https://github.com/cosmicspork/tracon/issues/1712))
+* **docs:** stored documents no longer replicate between nodes, so each node exports only what it holds; tracon gc --documents removes them ([#1708](https://github.com/cosmicspork/tracon/issues/1708))
+* **docs:** documents move to share; the doc_* tools, the Documents screens, the [docs] export and kind keys and every tracon doc command but export are gone ([#1707](https://github.com/cosmicspork/tracon/issues/1707))
+
+### Features
+
+* **docs:** documents move to share; the doc_* tools, the Documents screens, the [docs] export and kind keys and every tracon doc command but export are gone ([#1707](https://github.com/cosmicspork/tracon/issues/1707)) ([80c5aa1](https://github.com/cosmicspork/tracon/commit/80c5aa17f006b318335ae2898ce7ce191e332fb2))
+* **docs:** stored documents no longer replicate between nodes, so each node exports only what it holds; tracon gc --documents removes them ([#1708](https://github.com/cosmicspork/tracon/issues/1708)) ([2200194](https://github.com/cosmicspork/tracon/commit/220019469cd3449467b645c59a527671f01ca0cb))
+* **mcp:** cards for a configured MCP server's tools show its preview of the call when its entry sets `preview` ([#1705](https://github.com/cosmicspork/tracon/issues/1705)) ([fa5f887](https://github.com/cosmicspork/tracon/commit/fa5f8877046da4c9fb1b484a1f9b32844560e7c1))
+* **policy:** a configured MCP server's read-only tools run unasked when its entry sets `trust_read_hints` ([#1704](https://github.com/cosmicspork/tracon/issues/1704)) ([cb81fef](https://github.com/cosmicspork/tracon/commit/cb81fef905cd782e499083cb210cc526489bb082))
+* **work:** Tasks leave the node for Workboard; the work_* tools, work/* and events/subscribe plugin methods, [work] keys and tracon work commands (except export) are gone ([#1712](https://github.com/cosmicspork/tracon/issues/1712)) ([f223997](https://github.com/cosmicspork/tracon/commit/f223997127f9dd6370828f85904d9f1ba5c213e8))
+
+
+### Bug Fixes
+
+* **review:** a direct push is not said to be rejected by a ruleset its credential bypasses ([#1713](https://github.com/cosmicspork/tracon/issues/1713)) ([20cd1cb](https://github.com/cosmicspork/tracon/commit/20cd1cbd8bc244ac9a500bc26ecda725ed7f9a3e))
+* **spa:** show a long session's transcript from its latest turns, with "show earlier" above ([#1710](https://github.com/cosmicspork/tracon/issues/1710)) ([5e550bf](https://github.com/cosmicspork/tracon/commit/5e550bfd0c87d5ff3176579688420b8ce63604eb))
+
 ## [0.82.0](https://github.com/cosmicspork/tracon/compare/v0.81.0...v0.82.0) (2026-12-28)
 
 
