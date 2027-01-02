@@ -10,18 +10,20 @@
 # What is pinned and how:
 # - the base image by digest (Dependabot moves the tag and digest together);
 # - Ubuntu's own packages through snapshot.ubuntu.com at one date, for both
-#   architectures (the snapshot carries ports' arm64 under the same path);
+#   architectures (the snapshot carries ports' arm64 under the same path).
+#   Move UBUNTU_SNAPSHOT with the base digest: a base newer than the snapshot
+#   holds libc and gcc packages apt would have to downgrade, and the build fails;
 # - Node, uv, Composer and Rodney by release digest, never through an installer;
 # - PHP from the ondrej/php PPA, whose signing key is checked in here. That
 #   PPA keeps only its newest build and has no snapshot service, so the minor
 #   version is pinned and the patch level is whatever the build saw: the
 #   image digest, not this file, is what makes a session reproducible.
-FROM docker.io/library/ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
+FROM docker.io/library/ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
 
 LABEL org.opencontainers.image.source="https://github.com/cosmicspork/tracon" \
       org.opencontainers.image.description="Stock base image for tracon sandboxes: Ubuntu 24.04 with git, a C toolchain, Node, Python with uv, PHP with Composer, and Rodney to drive the browser service"
 
-ARG UBUNTU_SNAPSHOT=20261123T000000Z
+ARG UBUNTU_SNAPSHOT=20270101T000000Z
 ARG PHP_VERSION=8.5
 ARG NODE_VERSION=24.22.2
 ARG NODE_LINUX_ARM64_SHA256=eb187837a2230d4047161ac0be008584e16b46f726e9c9490ee35dc6b17d9ba8
