@@ -36,7 +36,7 @@ jobs:
       version: ${{ steps.out.outputs.version }}
       tag: ${{ steps.out.outputs.tag }}
     steps:
-      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+      - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
         if: github.event_name == 'push'
         id: rp
         with:
@@ -651,7 +651,7 @@ jobs:
       # The same build goes to npm as @cosmicspork/tracon-ui, because the
       # @tracon scope belongs to an unrelated project. A page keeps importing
       # `@tracon/ui` by installing it under that name as an alias.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       # Trusted publishing needs npm 11.5.1 or later; the runner's may lag.
